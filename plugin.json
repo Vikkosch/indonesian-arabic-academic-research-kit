@@ -2,30 +2,34 @@
   "name": "indonesian-arabic-academic-research-kit",
   "displayName": "Indonesian-Arabic Academic Research & Manuscript Kit",
   "version": "1.1.0",
-  "description": "End-to-end academic research, open-access literature discovery, qualitative/quantitative/mixed-methods article drafting, Arabic philology verification, Mendeley Cite v3 XML injection, RIS/BibTeX auditing, external DOCX metadata sanitization, and multi-agent verification kit.",
+  "license": "MIT",
+  "description": "Bundel skills, agents, dan rules untuk riset ilmiah Bahasa Indonesia-Arab: penulisan terstruktur EYD V, pencarian referensi open-access, audit filologi Arab, Mendeley Cite v3 .docx, audit RIS/BibTeX, dan sanitasi metadata.",
   "repository": "https://github.com/Vikkosch/indonesian-arabic-academic-research-kit",
   "keywords": [
+    "ai-skills",
+    "ai-agents",
+    "antigravity",
+    "antigravity-plugin",
     "academic-writing",
-    "arabic-linguistics",
+    "arabic",
     "indonesian",
-    "research-assistant",
+    "linguistics",
+    "philology",
     "mendeley",
     "bibtex",
     "ris",
     "docx",
     "open-access",
-    "multi-agent",
-    "ai-agents",
-    "philology",
+    "fact-checking",
     "eyd-v",
-    "apa-7"
+    "apa7"
   ],
   "suggestedPrompts": [
-    "Read and understand all references, corpus texts, and data files in my workspace, then map key concepts and gaps",
-    "Suggest or review an academic article structure (qualitative, quantitative, or mixed-methods) based on my topic and data",
-    "Draft a complete academic article or write section by section grounded in my verified references and natural academic prose",
-    "Find free, open-access downloadable references (PDF/HTML/EPUB/DOCX/TXT, max 5-10 years, Indonesian/English/Arabic priority) with verified original abstracts and links",
-    "Audit my manuscript, Arabic grammar, references, Mendeley Cite v3 citations, and sanitize external tool metadata in my .docx",
-    "Fact-check review critiques from one or multiple reviewers or AI tools against original PDF books, grammar references, and manuscript XML"
+    "Baca dan pahami seluruh referensi, korpus teks, dan berkas data di ruang kerja saya, lalu petakan konsep dan celahnya",
+    "Berikan saran struktur artikel ilmiah (kualitatif, kuantitatif, atau campuran) sesuai topik dan data saya",
+    "Susun draf artikel ilmiah secara penuh atau bagian per bagian berdasarkan referensi terverifikasi dengan prosa EYD V alami",
+    "Carikan referensi open-access gratis (PDF/HTML/EPUB/DOCX/TXT, maks. 5-10 tahun, prioritas Indonesia/Inggris/Arab) beserta abstrak asli dan tautannya",
+    "Audit naskah, tata bahasa Arab, daftar pustaka, sitasi Mendeley Cite v3, dan bersihkan metadata luar berkas .docx saya",
+    "Verifikasi kritik atau review dari satu maupun beberapa penelaah/AI terhadap buku teori PDF, kitab tata bahasa Arab, dan XML naskah"
   ]
 }

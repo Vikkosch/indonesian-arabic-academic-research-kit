@@ -1,25 +1,22 @@
 # Indonesian–Arabic Academic Research & Manuscript Kit
 
-End-to-end research, Arabic philology, natural Indonesian academic writing (EYD V), open-access literature discovery, Mendeley Cite v3 `.docx` automation, `.ris`/`.bib` auditing, and multi-agent verification plugin.
+Bundel **Skills**, **Agents**, dan **Global Rules** untuk riset dan penulisan artikel ilmiah Bahasa Indonesia–Arab (EYD V, filologi Arab, pencarian referensi *open-access*, audit `.ris`/`.bib`, sitasi Mendeley Cite v3 `.docx`, serta verifikasi kritik penelaah).
 
-## Architecture
+## Struktur Paket
 
-- **Global Rules (`rules/AGENTS.md`)** — Stage-0 reference reading, anti-hallucination/anti-overclaim/anti-false-argument rules, default non-diacritic profile (with PDF-verified bibliographic exception), structured bold & natural prose rules, `.docx` layout defaults, and explicit technical limitations.
-- **Unified Orchestrator + 4 Read-Only Auditors (`agents/*.md`):**
-  - `academic-research-orchestrator` — Reads references, proposes qualitative/quantitative/mixed-methods structures, drafts full or section-by-section, and coordinates audits.
-  - `primary-theory-verifier` — Verifies PDF monographs per chapter/printed page and conceptual attributions.
-  - `arabic-corpus-grammar-auditor` — Audits verbatim Arabic corpora, *sarf/nahwu/i'rab*, translations, and internal consistency.
-  - `reference-mendeley-auditor` — Audits `.ris`/`.bib` vs. local PDFs, Mendeley Cite v3 `<w:sdt>` & `MENDELEY_BIBLIOGRAPHY`, and external metadata.
-  - `academic-prose-validator` — Final check for structure, EYD V, natural sentence variation, `.docx` layout, metadata hygiene, and Word COM page count.
-- **5 Operational Skills (`skills/*/SKILL.md`):**
-  - `arabic-academic-article-pipeline` — 7-phase drafting, `.docx` layout standard, metadata sanitizer (`check-meta` / `clean-meta`), and Word COM audit.
-  - `open-access-reference-finder` — Legal open-access search (`PDF`/`TXT`/`EPUB`/`DOCX`/`HTML`, 5–10 year window, Indonesian → English → Arabic priority) with verified original abstracts.
-  - `third-party-critique-fact-checker` — Multi-source reviewer/AI critique verification and conflict resolution.
-  - `mendeley-cite-docx-injector` — Mendeley Cite v3 `<w:sdt>` inspection, institutional author & `suppress-author` fixes, and injection.
-  - `bib-ris-reference-auditor` — 1-to-1 file parity, URL pollution removal, CMap visual check protocol, and `.ris`/`.bib`/`.docx` cross-audit.
+- **Global Rules (`rules/AGENTS.md`):** Kewajiban membaca referensi sebelum bertindak, larangan halusinasi/*overclaim*/argumen dari data palsu, standar Non-Diakritik default (dengan pengecualian daftar pustaka jika PDF asli berdiakritik), *bold* terstruktur, prosa alami EYD V, standar `.docx` bawaan, serta batasan teknis transparan.
+- **5 Skills (`skills/*/SKILL.md`):**
+  - `arabic-academic-article-pipeline` — Alur 7 fase penulisan (kualitatif, kuantitatif, campuran), standar tata letak `.docx`, pembersih metadata luar (`check-meta`/`clean-meta`), dan audit halaman Word COM.
+  - `open-access-reference-finder` — Pencarian referensi *open-access* gratis (`PDF`/`TXT`/`EPUB`/`DOCX`/`HTML`, 5–10 tahun, prioritas Indonesia -> Inggris -> Arab) dengan abstrak asli terverifikasi.
+  - `third-party-critique-fact-checker` — Verifikasi kritik dari satu atau banyak penelaah/AI terhadap berkas fisik dan matriks resolusi konflik.
+  - `mendeley-cite-docx-injector` — Inspeksi, perbaikan penulis lembaga & `suppress-author`, audit `MENDELEY_BIBLIOGRAPHY`, serta injeksi `<w:sdt>` Mendeley Cite v3 (khusus UUID yang sudah ada di dokumen).
+  - `bib-ris-reference-auditor` — Audit paritas 1-to-1 berkas fisik, penghapusan polusi URL, cek visual CMap PDF, dan sinkronisasi `.ris`/`.bib`/`.docx`.
+- **5 Agents (`agents/*.md`):** `academic-research-orchestrator` (koordinator utama) bersama 4 auditor *read-only* (`primary-theory-verifier`, `arabic-corpus-grammar-auditor`, `reference-mendeley-auditor`, `academic-prose-validator`).
 
-## Quick Setup
+## Pemasangan Singkat
 
-Copy or symlink this folder into your Antigravity plugins directory (`~/.gemini/config/plugins/indonesian-arabic-academic-research-kit`) and enable it in **Customizations**.
+Salin folder ini ke direktori plugin Antigravity (`~/.gemini/config/plugins/indonesian-arabic-academic-research-kit`), lalu aktifkan di menu **Customizations**. Skrip Python membutuhkan `python-docx`, `lxml`, dan opsional `pymupdf` (untuk inspeksi halaman/CMap PDF).
 
-Python utilities require `python-docx`, `lxml`, and optionally `pymupdf` (for PDF page/CMap inspection).
+## Lisensi
+
+Dirilis di bawah lisensi [MIT](LICENSE).
