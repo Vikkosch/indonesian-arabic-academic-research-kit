@@ -1,0 +1,31 @@
+{
+  "name": "indonesian-arabic-academic-research-kit",
+  "displayName": "Indonesian-Arabic Academic Research & Manuscript Kit",
+  "version": "1.1.0",
+  "description": "End-to-end academic research, open-access literature discovery, qualitative/quantitative/mixed-methods article drafting, Arabic philology verification, Mendeley Cite v3 XML injection, RIS/BibTeX auditing, external DOCX metadata sanitization, and multi-agent verification kit.",
+  "repository": "https://github.com/Vikkosch/indonesian-arabic-academic-research-kit",
+  "keywords": [
+    "academic-writing",
+    "arabic-linguistics",
+    "indonesian",
+    "research-assistant",
+    "mendeley",
+    "bibtex",
+    "ris",
+    "docx",
+    "open-access",
+    "multi-agent",
+    "ai-agents",
+    "philology",
+    "eyd-v",
+    "apa-7"
+  ],
+  "suggestedPrompts": [
+    "Read and understand all references, corpus texts, and data files in my workspace, then map key concepts and gaps",
+    "Suggest or review an academic article structure (qualitative, quantitative, or mixed-methods) based on my topic and data",
+    "Draft a complete academic article or write section by section grounded in my verified references and natural academic prose",
+    "Find free, open-access downloadable references (PDF/HTML/EPUB/DOCX/TXT, max 5-10 years, Indonesian/English/Arabic priority) with verified original abstracts and links",
+    "Audit my manuscript, Arabic grammar, references, Mendeley Cite v3 citations, and sanitize external tool metadata in my .docx",
+    "Fact-check review critiques from one or multiple reviewers or AI tools against original PDF books, grammar references, and manuscript XML"
+  ]
+}

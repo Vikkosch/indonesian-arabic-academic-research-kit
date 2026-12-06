@@ -1,0 +1,16 @@
+# Secrets & local environment
+.env
+.env.*
+*.local.md
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+scratch/
