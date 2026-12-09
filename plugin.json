@@ -1,9 +1,9 @@
 {
   "name": "indonesian-arabic-academic-research-kit",
   "displayName": "Indonesian-Arabic Academic Research & Manuscript Kit",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "license": "MIT",
-  "description": "Bundel 7 skills, 6 agents, rules, contoh house-style, dan skrip audit deterministik untuk riset & publikasi artikel ilmiah Indonesia-Arab 3.000-8.000 kata: kendali jatah kata, prosa alami EYD V, preservation validator, filologi Arab, Mendeley Cite v3, RIS/BibTeX, pencarian open-access, verifikasi live jurnal OJS/SINTA, serta adaptasi template & pra-submisi OJS.",
+  "description": "Bundel 7 skills, 6 agents, rules, contoh house-style, dan skrip audit deterministik untuk riset & publikasi artikel ilmiah Indonesia-Arab 3.000-8.000 kata (serta acuan fleksibel proposal skripsi/tesis): kendali jatah kata, larangan mutlak sitasi di Kesimpulan, paritas 2-arah Daftar Pustaka, prosa alami EYD V, preservation validator, filologi Arab, BiDi inline & anti-orphan OOXML, gerbang visual PDF semua halaman, Mendeley Cite v3, RIS/BibTeX, pencarian open-access, verifikasi live jurnal OJS/SINTA, serta adaptasi template & pra-submisi OJS.",
   "repository": "https://github.com/Vikkosch/indonesian-arabic-academic-research-kit",
   "keywords": [
     "ai-skills",

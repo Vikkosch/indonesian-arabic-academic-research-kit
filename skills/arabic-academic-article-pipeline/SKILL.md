@@ -11,9 +11,9 @@ description: >-
   Word COM page/word verification.
 ---
 
-# Academic Article Research, Drafting & Validation Pipeline (v2.0.0 — 3.000–8.000 Kata)
+# Academic Article Research, Drafting & Validation Pipeline (v2.1.0 — 3.000–8.000 Kata & Proposal Fleksibel)
 
-Skill ini memandu penyusunan, penyuntingan, audit, dan validasi artikel ilmiah **3.000–8.000 kata** bidang Bahasa dan Sastra Arab (BSA), linguistik, pendidikan bahasa, serta humaniora—baik rancangan **kualitatif**, **kuantitatif**, maupun **campuran (*mixed-methods*)**—dari pembacaan referensi penuh hingga naskah `.docx` siap adaptasi template jurnal (`journal-template-adapter`) dan siap kirim OJS.
+Skill ini memandu penyusunan, penyuntingan, audit, dan validasi artikel ilmiah **3.000–8.000 kata** (serta dukungan fleksibel **proposal skripsi/tesis** sesuai pedoman masing-masing instansi) bidang Bahasa dan Sastra Arab (BSA), linguistik, pendidikan bahasa, serta humaniora—baik rancangan **kualitatif**, **kuantitatif**, maupun **campuran (*mixed-methods*)**—dari pembacaan referensi penuh hingga naskah `.docx` siap adaptasi template jurnal (`journal-template-adapter`) dan siap kirim OJS.
 
 ---
 
@@ -57,8 +57,8 @@ Sesuai kontrak penyuntingan pada [id-academic-ai-tells-and-editing-contract.md](
 
 Rujuk [structure-and-writing-playbook.md](references/structure-and-writing-playbook.md), [word-budget-and-section-planning.md](references/word-budget-and-section-planning.md), dan [id-academic-ai-tells-and-editing-contract.md](references/id-academic-ai-tells-and-editing-contract.md):
 1. **Peta Argumen & *Continuity Ledger*:** Susun peta argumen + jatah kata per subbab sebelum menulis Bab A; perbarui *Continuity Ledger* (kemajuan kata, glosa yang sudah didefinisikan, angka kanonikal, sitasi terpakai) setiap selesai 1 bagian.
-2. **Batas Bab & Awalan Wajib:** Patuhi 7 aturan mikro Pendahuluan Corong Terbalik (`Section Bleed Guard`); buka pengantar `C. HASIL DAN PEMBAHASAN` dengan panorama temuan; **wajib awali subbab `Pembahasan` dengan ringkasan penemuan analisis** sebelum dialog pustaka; Kesimpulan `0` data/sitasi baru.
-3. **Prosa Alami Indonesia (Langkah 5b–5d & 7 Guardrail):** Terapkan variasi ritme alami (`14–20` kata/kalimat, `SD >= 6,4`, pemadat `73–139`/1.000 kata), eliminasi nominalisasi/verba ringan, konektor bertumpuk, penyangkalan antisipatif, triplet kosong, dan pembuka penanda arah; jalankan **Uji Kalke Inggris->ID & Arab->ID (5b)**, **Uji Personifikasi/Register (5c)**, dan **Fusi Kalimat Terfragmentasi (5d)**; terapkan `0` bold acak, `0` em/en dash prosa, `0` guillemet `«»`, dan `7 Never Inject These`. **Dilarang mengetik ulang metadata Daftar Pustaka dari memori di ruang obrolan.**
+2. **Batas Bab & Awalan Wajib:** Patuhi 7 aturan mikro Pendahuluan Corong Terbalik (`Section Bleed Guard`); buka pengantar `C. HASIL DAN PEMBAHASAN` dengan panorama temuan; **wajib awali subbab `Pembahasan` dengan ringkasan penemuan analisis** sebelum dialog pustaka; **Kesimpulan dilarang memuat sitasi atau rujukan dalam bentuk apa pun (`0` sitasi parentetis, naratif, `<w:sdt>` Mendeley, catatan kaki rujukan, maupun URL/DOI)**. Untuk **proposal skripsi/tesis** (`--genre proposal-skripsi`), ikuti pedoman resmi kampus/instansi pengguna sebagai Prioritas 1 dan gunakan sistematika Bab I–III sebagai acuan fleksibel.
+3. **Prosa Alami Indonesia (Langkah 5b–5d & 7 Guardrail):** Terapkan variasi ritme alami (`14–20` kata/kalimat, `SD >= 6,4`, pemadat `73–139`/1.000 kata), eliminasi nominalisasi/verba ringan, konektor bertumpuk, penyangkalan antisipatif, triplet kosong, pleonasme/kalke nyata (`dikarenakan adanya`, `akan dapat`, `hanya sekadar`, `adalah bahwa`), kata menempel tanpa spasi, preposisi menelan subjek, campuran angka–huruf pada satu kalimat data serial, dan pembuka penanda arah; jalankan **Uji Kalke Inggris->ID & Arab->ID (5b)**, **Uji Personifikasi/Register (5c)**, dan **Fusi Kalimat Terfragmentasi (5d)**; terapkan `0` bold acak, `0` em/en dash prosa, `0` guillemet `«»`, isolasi BiDi Arab inline + LRM (`U+200E`), serta `7 Never Inject These`. **Dilarang mengetik ulang metadata Daftar Pustaka dari memori di ruang obrolan.**
 
 ---
 
@@ -66,14 +66,14 @@ Rujuk [structure-and-writing-playbook.md](references/structure-and-writing-playb
 
 1. **Audit Deterministik Terpadu via CLI:**
    ```bash
-   # 1. Audit higiene, bold, variasi paragraf, SDT Mendeley, & metadata luar
-   python references/docx-builder-and-word-audit.py audit "naskah.docx" --config ../../examples/audit-config.example.json
+   # 1. Audit higiene, bold, variasi paragraf, larangan sitasi Kesimpulan, paritas 2-arah Dapus, BiDi/layout OOXML, & metadata luar
+   python references/docx-builder-and-word-audit.py audit "naskah.docx" --genre auto --config ../../examples/audit-config.example.json
 
-   # 2. Audit jatah kata 3.000-8.000 per bagian + pemisahan token Arab + kalibrasi Word COM
-   python references/docx-builder-and-word-audit.py wordcount "naskah.docx" --target 5000 --scope body --min 3000 --max 8000 --word-com
+   # 2. Audit jatah kata 3.000-8.000 per bagian (atau --genre proposal-skripsi) + token Arab + kalibrasi Word COM
+   python references/docx-builder-and-word-audit.py wordcount "naskah.docx" --genre auto --target 5000 --scope body --min 3000 --max 8000 --word-com
 
-   # 3. Audit konsistensi lintas bab (redundansi, abstrak vs isi, kata kunci, sitasi Kesimpulan, pembuka Pembahasan)
-   python references/docx-builder-and-word-audit.py consistency "naskah.docx"
+   # 3. Audit konsistensi lintas bab (redundansi, abstrak vs isi, 0 sitasi di Kesimpulan, paritas 2-arah Daftar Pustaka, pembuka Pembahasan)
+   python references/docx-builder-and-word-audit.py consistency "naskah.docx" --genre auto
 
    # 4. Audit metrik prosa akademis Indonesia (XML-aware, mask Mendeley SDT & Arab RTL, per bagian)
    python references/docx-builder-and-word-audit.py prose "naskah.docx" --preset akademik --per-section

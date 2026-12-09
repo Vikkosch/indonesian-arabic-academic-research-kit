@@ -2,7 +2,7 @@
 
 *(Struktur skenario diadaptasi dengan lisensi MIT dari `humanize/tests/SCENARIOS.md` — Copyright (c) 2026 Harshaneel Gokhale.)*
 
-Sepuluh skenario di bawah ini mengunci perilaku deterministik dan kualitas penyuntingan plugin `indonesian-arabic-academic-research-kit` v2.0.0. Seluruh skenario deterministiknya dieksekusi otomatis melalui `python tests/run_all_tests.py`.
+Empat belas skenario di bawah ini mengunci perilaku deterministik dan kualitas penyuntingan plugin `indonesian-arabic-academic-research-kit` v2.1.0. Seluruh skenario deterministiknya dieksekusi otomatis melalui `python tests/run_all_tests.py`.
 
 ---
 
@@ -65,3 +65,27 @@ Sepuluh skenario di bawah ini mengunci perilaku deterministik dan kualitas penyu
 * **Masukan:** `.docx` template B5 `Bell MT 12 pt` dengan: (a) run Arab diselingi koma `, ` yang masih `Bell MT 15 pt`, (b) header bertahun terpecah `'202'` + `'4'`, dan (c) `<dc:creator>python-docx</dc:creator>` + `U+200B`.
 * **Kriteria Lulus:** Sebelum perbaikan, `strict_font_gate.py` gagal (`exit 1`); setelah `fix-runs` + `patch-year` + `clean-meta`, `strict_font_gate.py` lulus (`exit 0`), tahun header berubah menjadi `2026`, `python-docx` & `U+200B` hilang (`0`), sementara `customXml/` & `word/webextensions/` tetap utuh 100%.
 * **Alasan Penting:** Menjamin adaptasi template jurnal non-standar bebas cacat ukuran font dan bebas jejak alat luar.
+
+## Skenario 11 — Larangan Mutlak Sitasi di Kesimpulan & Paritas 2-Arah Daftar Pustaka
+* **Target:** `docx-builder-and-word-audit.py` (`audit`, `consistency`)
+* **Masukan:** Naskah `.docx` yang di `D. KESIMPULAN` sengaja mencantumkan sitasi lama `(Keraf, 2006)`, sitasi naratif `Mahsun (2012)`, `<w:sdt>` Mendeley, dan URL, sedangkan `DAFTAR PUSTAKA` kehilangan entri sitasi in-text, memuat entri tak tersitir, memakai `justify`, konjungsi kapital `Dan`, aksara Arab tanpa `<w:rtl/>`, serta entri terakhir terpotong di tengah judul.
+* **Kriteria Lulus:** `ConclusionCitations` menangkap seluruh bentuk sitasi/rujukan di Kesimpulan (sementara rentang tahun murni `(2021-2026)` pada naskah bersih tetap lulus `0`); `BibAudit` & `consistency` menangkap sitasi absen di Daftar Pustaka, entri tak tersitir, entri akhir terpotong, `justify`, konjungsi kapital `Dan`, dan risiko Arab tak ter-shape.
+* **Alasan Penting:** Mengunci aturan mutlak `0` sitasi/rujukan di Kesimpulan dan mencegah Daftar Pustaka terpotong saat ekspor PDF.
+
+## Skenario 12 — Perbaikan BiDi Arab Inline (LRM `U+200E`), Anti-Orphan/Bagan, & Detektor EYD V Diperluas
+* **Target:** `ooxml_template_merger.py` (`fix-layout`), `docx_prose_metrics.py`, `docx-builder-and-word-audit.py` (`clean-meta`)
+* **Masukan:** Naskah `.docx` bermuatan tanda kurung di dalam run `<w:rtl/>`, spasi sebelum koma Arab, Heading/Bait/Bagan 1-kolom tanpa `keepNext`/`cantSplit`, Arab miring di Daftar Pustaka `justify`, karakter sampah `U+200B`, serta cacat EYD V nyata (`posisinyamenjadi`, `dikarenakan adanya`, `akan dapat`, `hanya sekadar`, `adalah bahwa`, `Di berbagai negara ... memiliki`, spasi ganda dekat Arab, campuran angka–huruf data serial).
+* **Kriteria Lulus:** `docx_prose_metrics.py` menangkap kelima kategori EYD V baru; `fix-layout --left-align-bib` memisahkan kurung keluar `<w:rtl/>`, menyisipkan LRM `U+200E`, mengunci Heading/Bait/Bagan, memperbaiki Arab Dapus non-miring, dan meratakan kiri Dapus; `clean-meta` menghapus `U+200B` sambil **melindungi LRM `U+200E`**.
+* **Alasan Penting:** Mencegah kurung/koma Arab inline terbalik di Word/PDF, Bagan/Bait terbelah lintas halaman, dan cacat EYD V lolos suntingan.
+
+## Skenario 13 — Audit Lintas-Zona Template & Gerbang Visual Semua Halaman PDF (`pdf_visual_layout_gate.py`)
+* **Target:** `journal_template_inspector.py` (`audit_cross_zone_consistency`) & `pdf_visual_layout_gate.py`
+* **Masukan:** Template `.docx` dengan ISSN berbeda antara Header hlm. 1 vs kotak lisensi CC-BY, tahun footer lama, DOI `//` ganda, dan nomor halaman statis `x`; serta PDF sintetis 4 halaman (`pymupdf`) dengan halaman kosong penuh (hlm. 2), footer terpotong `E-`, aksara Arab terpisah per huruf + bertabrakan dengan Latin, halaman *widow*, dan heading yatim di dasar halaman.
+* **Kriteria Lulus:** `audit_cross_zone_consistency` menangkap seluruh 4 konflik lintas zona; `pdf_visual_layout_gate.py` mengembalikan exit code `1` dan melaporkan seluruh 5 kategori cacat visual/layout PDF secara presisi.
+* **Alasan Penting:** Menutup celah residu template jurnal lain dan cacat cetak PDF yang tidak terlihat dari teks mentah saja.
+
+## Skenario 14 — Dukungan Fleksibel Genre Proposal Skripsi (`BAB I–III`)
+* **Target:** `manuscript_sections.py` & `docx-builder-and-word-audit.py` (`wordcount`, `audit`, `--genre auto|proposal-skripsi`)
+* **Masukan:** Berkas `.docx` proposal skripsi dengan heading 2 baris (`BAB I` / `PENDAHULUAN`, `BAB II` / `LANDASAN TEORI`, `BAB III` / `METODE PENELITIAN`, `DAFTAR PUSTAKA`) beserta komponen lazim proposal.
+* **Kriteria Lulus:** `detect_genre` mengenali `proposal-skripsi`; `wordcount` menghitung `BAB I–III` tanpa peringatan palsu kekurangan `Hasil dan Pembahasan`/`Kesimpulan`; `audit` menampilkan `ProposalChecklist` fleksibel.
+* **Alasan Penting:** Memperluas cakupan plugin untuk proposal skripsi/tesis lintas instansi tanpa memaksakan 1 sistematika kaku.

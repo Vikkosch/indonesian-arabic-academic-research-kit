@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-run_all_tests.py - Suite Uji Otomatis Deterministik untuk Seluruh Skrip Plugin v2.0.0.
+run_all_tests.py - Suite Uji Otomatis Deterministik untuk Seluruh Skrip Plugin v2.1.0.
 
-Membangun berkas .docx, .ris, .bib, dan .txt sintetis di dalam TemporaryDirectory (otomatis
-dibersihkan setelah selesai) untuk menguji seluruh 10 skenario pada tests/SCENARIOS.md
+Membangun berkas .docx, .pdf, .ris, .bib, dan .txt sintetis di dalam TemporaryDirectory
+(otomatis dibersihkan setelah selesai) untuk menguji seluruh 14 skenario pada tests/SCENARIOS.md
 tanpa menyentuh data pribadi dan tanpa ketergantungan jaringan internet.
 
 Penggunaan:
@@ -48,6 +48,8 @@ import bib_ris_auditor as bra  # noqa: E402
 import ojs_sinta_verifier as osv  # noqa: E402
 import ooxml_template_merger as otm  # noqa: E402
 import strict_font_gate as sfg  # noqa: E402
+import journal_template_inspector as jti  # noqa: E402
+import pdf_visual_layout_gate as pvlg  # noqa: E402
 import house_style_checker as hsc  # noqa: E402
 
 
@@ -530,6 +532,265 @@ class TestPluginKitV2(unittest.TestCase):
         with contextlib.redirect_stdout(buf2):
             rc_flaw = hsc.check_house_style(p_flaw, style_id)
         self.assertEqual(rc_flaw, 1, buf2.getvalue())
+
+    def test_11_conclusion_zero_citation_ban_and_bib_parity(self):
+        p_bad = os.path.join(self.tmp, "concl_bad.docx")
+        doc = Document()
+        doc.add_heading("A. PENDAHULUAN", level=1)
+        doc.add_paragraph(
+            "Kajian ini bertumpu pada teori repetisi (Keraf, 2006) dan membandingkan temuan lapangan (Hilang, 2025)."
+        )
+        doc.add_heading("B. METODE PENELITIAN", level=1)
+        doc.add_paragraph("Pengumpulan data menerapkan metode simak dan catat (Mahsun, 2012).")
+        doc.add_heading("C. HASIL DAN PEMBAHASAN", level=1)
+        doc.add_paragraph("Analisis memperlihatkan pola pengulangan leksikal yang teratur sepanjang korpus.")
+        doc.add_heading("D. KESIMPULAN", level=1)
+        p_c = doc.add_paragraph(
+            "Kesimpulan ini mengulang sitasi lama (Keraf, 2006), sitasi naratif Mahsun (2012), "
+            "dan tautan https://example.org/sumber serta "
+        )
+        _add_mendeley_sdt(p_c, "uuid-concl-1", "Keraf", 2006, "(Keraf, 2006)")
+        doc.add_heading("DAFTAR PUSTAKA", level=1)
+        p_b1 = doc.add_paragraph("Keraf, G. (2006). Diksi Dan Gaya Bahasa: Komposisi Lanjutan. Gramedia.")
+        ppr1 = p_b1._p.get_or_add_pPr()
+        jc1 = OxmlElement("w:jc")
+        jc1.set(qn("w:val"), "both")
+        ppr1.append(jc1)
+        doc.add_paragraph("Mahsun. (2012). Metode Penelitian Bahasa. Rajawali Pers.")
+        doc.add_paragraph("TakDipakai, A. (2020). Kajian Tanpa Sitasi di Teks. Pustaka Contoh.")
+        p_bar = doc.add_paragraph("Kamil, A. (2018). Judul Contoh [")
+        r_ar_bad = p_bar.add_run("البيان العربي")
+        r_ar_bad.italic = True
+        p_bar.add_run("]. Penerbit Contoh.")
+        doc.add_paragraph("Salim, M. (2026). Comparative Study of Arabic Discourse Analysis of")
+        doc.save(p_bad)
+
+        cmd_a = [sys.executable, os.path.join(PIPE_DIR, "docx-builder-and-word-audit.py"), "audit", p_bad]
+        res_a = subprocess.run(cmd_a, capture_output=True, text=True)
+        self.assertEqual(res_a.returncode, 0, res_a.stderr)
+        self.assertIn("ConclusionCitations=", res_a.stdout)
+        self.assertNotIn("ConclusionCitations=0", res_a.stdout)
+        self.assertIn("MendeleySDT", res_a.stdout)
+        self.assertIn("URL/DOI", res_a.stdout)
+        self.assertIn("Hilang 2025", res_a.stdout)
+        self.assertIn("truncatedLast=True", res_a.stdout)
+        self.assertIn("justified=1", res_a.stdout)
+        self.assertIn("titleCaseConj=1", res_a.stdout)
+        self.assertIn("arabicUnshapedRisk=1", res_a.stdout)
+
+        cmd_c = [sys.executable, os.path.join(PIPE_DIR, "docx-builder-and-word-audit.py"), "consistency", p_bad]
+        res_c = subprocess.run(cmd_c, capture_output=True, text=True)
+        self.assertEqual(res_c.returncode, 0, res_c.stderr)
+        self.assertIn("Keraf 2006", res_c.stdout)
+        self.assertIn("Mahsun 2012", res_c.stdout)
+        self.assertIn("entriAkhirTerpotong=True", res_c.stdout)
+
+        # Pastikan Kesimpulan bersih dengan rentang tahun data "(2021-2026)" lulus 0 sitasi
+        p_ok = os.path.join(self.tmp, "concl_ok.docx")
+        d_ok = Document()
+        d_ok.add_heading("A. PENDAHULUAN", level=1)
+        d_ok.add_paragraph("Penelitian ini memetakan teks resmi periode (2021-2026).")
+        d_ok.add_heading("D. KESIMPULAN", level=1)
+        d_ok.add_paragraph("Simpulan penelitian merangkum pola korpus periode (2021-2026) tanpa mencantumkan sitasi.")
+        d_ok.save(p_ok)
+        res_ok = subprocess.run(
+            [sys.executable, os.path.join(PIPE_DIR, "docx-builder-and-word-audit.py"), "audit", p_ok],
+            capture_output=True, text=True,
+        )
+        self.assertIn("ConclusionCitations=0 (WAJIB 0)", res_ok.stdout)
+
+    def test_12_bidi_inline_fix_layout_and_expanded_eyd_v(self):
+        p_in = os.path.join(self.tmp, "bidi_eyd_in.docx")
+        p_out = os.path.join(self.tmp, "bidi_eyd_out.docx")
+        p_clean = os.path.join(self.tmp, "bidi_eyd_clean.docx")
+        doc = Document()
+        doc.add_heading("A. PENDAHULUAN", level=1)
+        doc.add_paragraph(
+            "Di berbagai negara berkembang memiliki aturan ketat yang dikarenakan adanya perubahan kebijakan. "
+            "Dalam kepraktisan, langkah itu akan dapat membantu dan hanya sekadar menjadi syarat bahwa hal itu "
+            "adalah bahwa posisinyamenjadi penting bagi peneliti."
+        )
+        doc.add_heading("C. HASIL DAN PEMBAHASAN", level=1)
+        doc.add_paragraph(
+            "Pada korpus tahunan, kata kunci muncul delapan kemunculan bebas dan 12 total pada 2024, "
+            "serta kata الماء  dan variasi lainnya."
+        )
+        # Paragraf Arab inline dengan kurung di dalam run <w:rtl/> + spasi sebelum koma Arab + U+200B
+        p_mix = doc.add_paragraph()
+        p_mix.add_run("Bentuk frasa\u200B ")
+        r_bad = p_mix.add_run("(الماء ، والوطن)")
+        rpr = r_bad._r.get_or_add_rPr()
+        rpr.append(OxmlElement("w:rtl"))
+        p_mix.add_run(" muncul berulang.")
+        # Pasangan Bait -> Arab -> Terjemahan tanpa keepNext
+        doc.add_paragraph("Bait 12")
+        doc.add_paragraph("الماء عصب الحياة والوطن أمانة الجميع")
+        doc.add_paragraph("Terjemahan: Air adalah urat nadi kehidupan dan tanah air adalah amanah semua.")
+        # Tabel Bagan 1-kolom (3 baris) tanpa keepNext/cantSplit
+        tbl = doc.add_table(rows=3, cols=1)
+        tbl.cell(0, 0).text = "OBJEK MATERIAL"
+        tbl.cell(1, 0).text = "PISAU ANALISIS"
+        tbl.cell(2, 0).text = "SIMPULAN"
+        doc.add_heading("DAFTAR PUSTAKA", level=1)
+        pb = doc.add_paragraph("Penulis, A. (2024). Judul [")
+        pprb = pb._p.get_or_add_pPr()
+        jcb = OxmlElement("w:jc")
+        jcb.set(qn("w:val"), "both")
+        pprb.append(jcb)
+        rar = pb.add_run("البيان")
+        rar.italic = True
+        pb.add_run("]. Penerbit Contoh.")
+        doc.save(p_in)
+
+        # 1. Uji detektor EYD V diperluas pada docx_prose_metrics.py
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = dpm.run(p_in, preset="akademik", as_json=True)
+        self.assertEqual(rc, 0)
+        kd = json.loads(buf.getvalue())["overall"]["kaidah"]
+        self.assertGreaterEqual(len(kd["subjek_hilang"]), 1)
+        self.assertGreaterEqual(len(kd["pleonasme_kalke_nyata"]), 4)
+        self.assertGreaterEqual(len(kd["kata_menempel"]), 1)
+        self.assertGreaterEqual(len(kd["spasi_ganda_arab"]), 1)
+        self.assertGreaterEqual(len(kd["campur_angka_huruf_data"]), 1)
+
+        # 2. Uji fix_bidi_and_layout
+        d2 = Document(p_in)
+        st = otm.fix_bidi_and_layout(d2, fallback_font="Times New Roman", left_align_bib=True, add_lrm=True)
+        self.assertGreaterEqual(st["bidi_punct_splits"], 1)
+        self.assertGreaterEqual(st["lrm_inserted"], 1)
+        self.assertGreaterEqual(st["arabic_comma_space_fixed"], 1)
+        self.assertGreaterEqual(st["bib_arabic_fixed"], 1)
+        self.assertGreaterEqual(st["bib_left_aligned"], 1)
+        self.assertGreaterEqual(st["keepnext_added"], 2)
+        self.assertEqual(st["diagram_tables_locked"], 1)
+        d2.save(p_out)
+
+        # 3. Uji clean-meta membersihkan U+200B sambil MELINDUNGI LRM (U+200E)
+        rc_cm = subprocess.run(
+            [sys.executable, os.path.join(PIPE_DIR, "docx-builder-and-word-audit.py"),
+             "clean-meta", p_out, "--output", p_clean, "--author", "Peneliti Uji"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(rc_cm.returncode, 0, rc_cm.stderr)
+        with zipfile.ZipFile(p_clean) as z:
+            xml_txt = z.read("word/document.xml").decode("utf-8")
+        self.assertNotIn("\u200B", xml_txt)
+        self.assertIn("\u200E", xml_txt)
+
+    def test_13_cross_zone_template_and_pdf_visual_layout_gate(self):
+        # Bagian A: Cek konsistensi lintas-zona pada template .docx
+        p_tpl = os.path.join(self.tmp, "cross_zone.docx")
+        doc = Document()
+        doc.add_paragraph("Jurnal Contoh Bahasa Arab")
+        doc.add_paragraph("Vol. xx No. x Bulan 2026")
+        doc.add_paragraph("P-ISSN: 2442-8353 | E-ISSN: 2685-2209")
+        doc.add_paragraph("DOI: xx.xxxxx//contoh.v1i1.xxxx")
+        tbl_cc = doc.add_table(rows=1, cols=1)
+        tbl_cc.cell(0, 0).text = "This work is licensed under Creative Commons CC-BY. E-ISSN: 2987-0909"
+        sec = doc.sections[0]
+        sec.footer.paragraphs[0].text = "JURNAL CONTOH VOL. 3 NO. 1 APRIL 2025 x"
+        doc.save(p_tpl)
+
+        cz = jti.audit_cross_zone_consistency(Document(p_tpl))
+        joined = "\n".join(cz["issues"])
+        self.assertIn("2987-0909", joined)
+        self.assertIn("2025", joined)
+        self.assertIn("//", joined)
+        self.assertIn("PAGE", joined)
+
+        # Bagian B: Uji Gerbang Visual PDF semua halaman via PyMuPDF
+        import pymupdf
+        p_pdf = os.path.join(self.tmp, "visual_issues.pdf")
+        pdoc = pymupdf.open()
+        # Hal. 1: 3 ISSN berbeda (>2) & tahun 2026
+        pg1 = pdoc.new_page(width=595, height=842)
+        pg1.insert_text((72, 80), "Jurnal Contoh Vol. 1 2026 P-ISSN: 2442-8353 E-ISSN: 2685-2209", fontsize=11)
+        pg1.insert_text((72, 220), "Creative Commons CC-BY E-ISSN: 2987-0909", fontsize=10)
+        # Hal. 2: kosong penuh (blank page)
+        pdoc.new_page(width=595, height=842)
+        # Hal. 3: widow (2 baris) + footer terpotong 'E-' + Arab terpisah per huruf (pakai font Unicode)
+        pg3 = pdoc.new_page(width=595, height=842)
+        pg3.insert_text((72, 160), "Baris pertama halaman widow sebelum bab berikutnya dimulai.", fontsize=11)
+        ar_font = next((f for f in ("C:/Windows/Fonts/times.ttf", "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") if os.path.isfile(f)), None)
+        if ar_font:
+            pg3.insert_text((72, 182), "Kamil (2018) [ \u0646 \u0627 \u0641 \u0630 \u0629 ]", fontsize=11, fontname="f_ar", fontfile=ar_font)
+        else:
+            pg3.insert_htmlbox(pymupdf.Rect(72, 170, 520, 210), "Kamil (2018) [ \u0646 \u0627 \u0641 \u0630 \u0629 ]")
+        pg3.insert_text((72, 815), "JURNAL CONTOH P-ISSN: 2442-8353, E-", fontsize=9)
+        # Hal. 4: heading yatim di dasar halaman
+        pg4 = pdoc.new_page(width=595, height=842)
+        pg4.insert_text((72, 160), "Paragraf isi terakhir sebelum subbab baru dimulai di halaman berikutnya.", fontsize=11)
+        pg4.insert_text((72, 710), "Hasil dan Pembahasan", fontsize=12)
+        pdoc.save(p_pdf)
+        pdoc.close()
+
+        rep, rc = pvlg.audit_pdf_layout(p_pdf)
+        self.assertEqual(rc, 1)
+        self.assertEqual(rep["blank_pages"], [2])
+        self.assertGreaterEqual(len(rep["clipped_overflow"]), 1)
+        self.assertGreaterEqual(len(rep["arabic_render_issues"]), 1)
+        self.assertGreaterEqual(len(rep["widow_pages"]), 1)
+        self.assertGreaterEqual(len(rep["orphan_headings"]), 1)
+        self.assertTrue(any(">2 ISSN" in e for e in rep["blocking_errors"]))
+
+    def test_14_flexible_proposal_skripsi_genre(self):
+        p_prop = os.path.join(self.tmp, "proposal_skripsi.docx")
+        doc = Document()
+        doc.add_paragraph("JUDUL PROPOSAL SKRIPSI KAJIAN SOSIOLOGI SASTRA ARAB")
+        doc.add_paragraph("PROPOSAL TUGAS AKHIR SKRIPSI")
+        # Heading 2 baris khas skripsi: 'BAB I' lalu 'PENDAHULUAN'
+        p_b1 = doc.add_paragraph()
+        p_b1.add_run("BAB I").bold = True
+        p_b1t = doc.add_paragraph()
+        p_b1t.add_run("PENDAHULUAN").bold = True
+        doc.add_paragraph("A. Latar Belakang")
+        doc.add_paragraph("Latar belakang memaparkan fenomena sosial pada karya sastra Arab modern.")
+        doc.add_paragraph("B. Rumusan Masalah")
+        doc.add_paragraph("Bagaimana bentuk ketimpangan prosedural direpresentasikan dalam novel tersebut?")
+        doc.add_paragraph("C. Tujuan Penelitian")
+        doc.add_paragraph("Menganalisis bentuk ketimpangan prosedural dan strategi advokasi tokoh.")
+        p_b2 = doc.add_paragraph()
+        p_b2.add_run("BAB II").bold = True
+        p_b2t = doc.add_paragraph()
+        p_b2t.add_run("LANDASAN TEORI").bold = True
+        doc.add_paragraph("A. Kajian Teori")
+        doc.add_paragraph("Teori utama sosiologi sastra dipakai sebagai pisau analisis berbasis teks.")
+        doc.add_paragraph("B. Penelitian Terdahulu yang Relevan")
+        doc.add_paragraph("Sepuluh kajian terdahulu dipetakan pada matriks perbandingan.")
+        doc.add_paragraph("C. Kerangka Berpikir")
+        doc.add_paragraph("Alur pemikiran menghubungkan objek material dengan teori utama.")
+        p_b3 = doc.add_paragraph()
+        p_b3.add_run("BAB III").bold = True
+        p_b3t = doc.add_paragraph()
+        p_b3t.add_run("METODE PENELITIAN").bold = True
+        doc.add_paragraph("Penelitian kepustakaan deskriptif kualitatif menggunakan korpus teks Arab primer.")
+        doc.add_heading("DAFTAR PUSTAKA", level=1)
+        doc.add_paragraph("Sugiyono. (2013). Metode Penelitian Kuantitatif, Kualitatif, dan R&D. Alfabeta.")
+        doc.save(p_prop)
+
+        d_chk = Document(p_prop)
+        sections, headings = ms.split_sections(d_chk)
+        self.assertEqual(ms.detect_genre(headings), "proposal-skripsi")
+        h_keys = [k for k, _ in headings]
+        self.assertEqual(h_keys, ["pendahuluan", "landasan_teori", "metode", "daftar_pustaka"])
+
+        res_wc = subprocess.run(
+            [sys.executable, os.path.join(PIPE_DIR, "docx-builder-and-word-audit.py"), "wordcount", p_prop, "--genre", "auto"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res_wc.returncode, 0, res_wc.stderr)
+        self.assertIn("genre=proposal-skripsi", res_wc.stdout)
+        self.assertIn("BAB II Landasan Teori", res_wc.stdout)
+        self.assertNotIn("PERINGATAN     : heading tidak terdeteksi", res_wc.stdout)
+
+        res_au = subprocess.run(
+            [sys.executable, os.path.join(PIPE_DIR, "docx-builder-and-word-audit.py"), "audit", p_prop, "--genre", "auto"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(res_au.returncode, 0, res_au.stderr)
+        self.assertIn("ProposalChecklist", res_au.stdout)
+        self.assertIn('"kerangka_teori_berpikir": true', res_au.stdout)
 
 
 if __name__ == "__main__":

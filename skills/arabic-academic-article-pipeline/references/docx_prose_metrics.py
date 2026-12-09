@@ -37,9 +37,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manuscript_sections import (  # noqa: E402
     BODY_SECTIONS,
     SECTION_LABELS,
+    body_sections_for_genre,
     count_words,
+    detect_genre,
     full_text,
     is_arabic_dominant,
+    section_labels_for_genre,
     split_sections,
     split_sentences,
 )
@@ -83,10 +86,11 @@ POLA_SANGKAL = re.compile(
 
 VERBA_LAPOR = (
     r"menunjukkan|menjelaskan|membahas|memperlihatkan|membuktikan|menyimpulkan|"
-    r"menyatakan|mengungkapkan|menguraikan|memaparkan|menghasilkan|diperoleh"
+    r"menyatakan|mengungkapkan|menguraikan|memaparkan|menghasilkan|diperoleh|"
+    r"memiliki|menyebabkan|mengakibatkan"
 )
 POLA_SUBJEK_HILANG = re.compile(
-    r"^(?:Dalam|Pada|Di dalam|Bagi|Menurut)\s+[^,]{3,60}?\s+(?:ini\s+|tersebut\s+)?(?:"
+    r"^(?:Di|Dalam|Pada|Di dalam|Dengan|Melalui|Bagi|Untuk|Menurut)\s+[^,.;:]{3,85}?\s+(?:ini\s+|tersebut\s+)?(?:"
     + VERBA_LAPOR
     + r")\b",
     re.I,
@@ -182,6 +186,29 @@ POLA_PEMBUKA_MEKANIS = re.compile(
 POLA_SEDANGKAN_AWAL = re.compile(r"^Sedangkan\b")
 POLA_DIAC_LATIN = re.compile(r"[ḥṣṭḍẓāīūʿʾḤṢṬḌẒĀĪŪ]")
 
+# Tambahan v2.1.0 (berbasis pola cacat nyata pasca-audit lintas genre):
+POLA_PLEONASME_KALKE = re.compile(
+    r"\bdikarenakan\s+adanya\b|\bakan\s+dapat\b|\bhanya\s+sekadar\b|\badalah\s+bahwa\b"
+    r"|\bdalam\s+kepraktisan\b|\bmelalui\b[^,.;:]{4,60}\bmenyebabkan\b"
+    r"|\b(?:namun|tetapi)\b[^.]{4,70}\bmaka\s+(?:ter|di|me)[a-z]+\b",
+    re.I,
+)
+POLA_KATA_MENEMPEL = re.compile(
+    r"\b[a-z]{3,}nya(?:menjadi|adalah|merupakan|menunjukkan|memiliki|membuat|"
+    r"dalam|pada|dengan|untuk|dari|yang|tidak|akan|dapat|secara|bahwa|karena|sehingga)\b",
+    re.I,
+)
+POLA_SPASI_GANDA_ARAB = re.compile(r"[\u0600-\u06FF]\s{2,}[A-Za-z]|[A-Za-z]\s{2,}[\u0600-\u06FF]")
+POLA_BILANGAN_KATA_DATA = re.compile(
+    r"\b(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)\s+"
+    r"(?:kali|kemunculan|bebas|total|persen|bait|data|satuan)\b",
+    re.I,
+)
+POLA_BILANGAN_ANGKA_DATA = re.compile(
+    r"\b\d{1,4}(?:[.,]\d+)?\s+(?:kali|kemunculan|bebas|total|persen|bait|data|satuan)\b",
+    re.I,
+)
+
 PEMBUKA_KONEKTOR = (
     "namun", "selain itu", "akan tetapi", "tetapi", "sedangkan",
     "meski", "walaupun", "oleh karena", "dengan demikian",
@@ -270,10 +297,12 @@ def extract_docx_prose_by_section(docx_path, cfg=None):
     cfg = cfg or {}
     doc = Document(docx_path)
     sections, headings = split_sections(doc, cfg.get("section_aliases"))
+    genre = detect_genre(headings)
+    body_keys = body_sections_for_genre(genre)
     sec_paras = {}
     skipped_arabic = 0
 
-    for key in ["abstrak"] + BODY_SECTIONS:
+    for key in ["abstrak"] + body_keys:
         paras = []
         for b in sections[key]:
             if b["kind"] != "p":
@@ -451,6 +480,13 @@ def periksa_kaidah(kal, body, intro_paragraphs=None):
     h["diksi_merendahkan"] = [m.group(0) for m in POLA_MERENDAHKAN_RISET.finditer(body)]
     h["pembuka_mekanis"] = [k[:70] for k in kal if POLA_PEMBUKA_MEKANIS.match(k)]
     h["diakritik_latin_tubuh"] = POLA_DIAC_LATIN.findall(body)
+    h["pleonasme_kalke_nyata"] = [m.group(0) for m in POLA_PLEONASME_KALKE.finditer(body)]
+    h["kata_menempel"] = [m.group(0) for m in POLA_KATA_MENEMPEL.finditer(body)]
+    h["spasi_ganda_arab"] = [m.group(0) for m in POLA_SPASI_GANDA_ARAB.finditer(body)]
+    h["campur_angka_huruf_data"] = [
+        k[:80] for k in kal
+        if POLA_BILANGAN_KATA_DATA.search(k) and POLA_BILANGAN_ANGKA_DATA.search(k)
+    ]
     h["tanya_pembuka_pendahuluan"] = []
     if intro_paragraphs:
         first_intro = pecah_kalimat_prosa(intro_paragraphs[0])
@@ -460,7 +496,7 @@ def periksa_kaidah(kal, body, intro_paragraphs=None):
 
 
 LABEL_KAIDAH = [
-    ("subjek_hilang", "Preposisi menghilangkan subjek (Dalam penelitian ini menunjukkan)"),
+    ("subjek_hilang", "Preposisi menghilangkan subjek (Di/Dalam ... memiliki/menunjukkan)"),
     ("konjungsi_ganda", "Konjungsi berpasangan (Meskipun ..., tetapi; Karena ..., maka)"),
     ("rujukan_spasial", "Rujukan spasial semu (tabel di bawah ini, grafik di atas)"),
     ("tidak_baku", "Bentuk tidak baku KBBI/EYD V & bentuk terikat terpisah"),
@@ -477,6 +513,10 @@ LABEL_KAIDAH = [
     ("diksi_merendahkan", "Diksi evaluatif merendahkan studi lain / klaim mutlak"),
     ("pembuka_mekanis", "Pembuka mekanis berurutan (Fungsi pertama..., kedua...)"),
     ("diakritik_latin_tubuh", "Karakter diakritik Latin di batang tubuh (cek profil Non-Diakritik)"),
+    ("pleonasme_kalke_nyata", "Pleonasme & kalke nyata (dikarenakan adanya, akan dapat, hanya sekadar, adalah bahwa)"),
+    ("kata_menempel", "Indikasi kata menempel tanpa spasi (mis. -nyamenjadi)"),
+    ("spasi_ganda_arab", "Spasi ganda di perbatasan teks Arab-Latin"),
+    ("campur_angka_huruf_data", "Campuran angka-huruf dalam satu kalimat data serial"),
     ("tanya_pembuka_pendahuluan", "Pertanyaan retoris di kalimat pembuka Pendahuluan"),
 ]
 
@@ -624,16 +664,18 @@ def run(path, preset="akademik", per_section=False, cfg=None, as_json=False):
     per_sec = None
     intro_paras = None
     if path.lower().endswith(".docx"):
-        sec_paras, skipped_arabic, _ = extract_docx_prose_by_section(path, cfg=cfg)
+        sec_paras, skipped_arabic, headings = extract_docx_prose_by_section(path, cfg=cfg)
+        genre = detect_genre(headings)
+        body_keys = body_sections_for_genre(genre)
         all_paras = []
-        for k in ["abstrak"] + BODY_SECTIONS:
+        for k in ["abstrak"] + body_keys:
             all_paras.extend(sec_paras.get(k, []))
         intro_paras = sec_paras.get("pendahuluan", [])
         m = measure_paragraphs(all_paras, intro_paragraphs=intro_paras)
         if per_section:
             per_sec = {
                 k: measure_paragraphs(sec_paras.get(k, []), intro_paragraphs=intro_paras if k == "pendahuluan" else None)
-                for k in ["abstrak"] + BODY_SECTIONS
+                for k in ["abstrak"] + body_keys
             }
     else:
         raw = sys.stdin.read() if path == "-" else open(path, encoding="utf-8").read()

@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import zipfile
 
 from lxml import etree
@@ -41,12 +42,16 @@ from docx.oxml.ns import qn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manuscript_sections import (  # noqa: E402
+    ARABIC_CHAR_RE,
     BODY_SECTIONS,
     SECTION_LABELS,
     SECTION_ORDER,
+    body_sections_for_genre,
     count_words,
+    detect_genre,
     full_text,
     is_arabic_dominant,
+    section_labels_for_genre,
     split_sections,
     split_sentences,
 )
@@ -56,7 +61,15 @@ DIAC_RE = re.compile(r"[ḥṣṭḍẓāīūʿʾḤṢṬḌẒĀĪŪáíúéó
 # En-dash dihitung terpisah (lihat count_en_dash) karena rentang angka "190–250" sah.
 AI_SYMBOL_RE = re.compile(r"([«»]|\u2014|--)")
 EN_DASH_RANGE_RE = re.compile(r"\d\s?\u2013\s?\d")
+# Catatan BiDi: U+200E (LRM) sengaja TIDAK dihapus karena berfungsi mengisolasi tanda baca
+# LTR di batas kutipan Arab inline. Hanya karakter sampah tersembunyi yang dibersihkan.
 HIDDEN_UNICODE_RE = re.compile(r"[\u200B\u2060\uFEFF\u00AD]")
+LRM_CHAR = "\u200E"
+URL_OR_DOI_RE = re.compile(r"(?:https?://\S+|doi\.org/\S+|\b10\.\d{4,9}/[^\s,;)]+)", re.I)
+BIB_TITLECASE_CONJ_RE = re.compile(
+    r"(?<=[a-z,]\s)\b(Dan|Dengan|Di|Pada|Dari|Untuk|Dalam|Yang|Atau)\b(?=\s+[A-Z])"
+)
+MIXED_MONONYM_RE = re.compile(r"^[A-Z][a-z]+,\s+[A-Z][a-z]+,\s+[A-Z][a-z]+,?\s+&")
 SUSPECT_GENERATOR_RE = re.compile(
     r"(python-docx|pandoc|libreoffice|openoffice|chatgpt|openai|claude|gemini|antigravity|calibre|latex)", re.I
 )
@@ -423,17 +436,263 @@ def run_word_com(docx_path, section_headings=None, export_png_dir=None):
 
 
 # ---------------------------------------------------------------------------
+# PEMERIKSAAN KHUSUS v2.1.0:
+#   1. Larangan mutlak sitasi/rujukan bentuk apa pun di Kesimpulan.
+#   2. Paritas 2-arah sitasi in-text <-> Daftar Pustaka + integritas entri akhir.
+#   3. OOXML anti-orphan, anti-split Bagan/Kutipan, & risiko BiDi Arab inline.
+# ---------------------------------------------------------------------------
+
+def _strip_diacritics_ascii(s):
+    nf = unicodedata.normalize("NFKD", s or "")
+    return "".join(ch for ch in nf if not unicodedata.combining(ch)).lower()
+
+
+def _extract_citation_pairs(text):
+    """Mengekstrak pasangan (nama_inti_ascii, tahun, label_tampil) dari teks in-text."""
+    pairs = []
+    # 1. Pola standar Nama (Tahun) / (Nama, Tahun) / (Nama & Nama, Tahun) / (Nama et al., Tahun)
+    for m in CITATION_KEY_RE.finditer(text):
+        name, year = m.group(1), m.group(2)
+        if name in CITATION_STOP_WORDS:
+            continue
+        pairs.append((_strip_diacritics_ascii(name).replace("'", "").replace("-", ""), year, f"{name} {year}"))
+    return pairs
+
+
+def check_conclusion_citations(concl_blocks):
+    """
+    Larangan mutlak sitasi/rujukan bentuk apa pun di Kesimpulan:
+      - <w:sdt> Mendeley Cite v3
+      - <w:footnoteReference> / <w:endnoteReference>
+      - Sitasi parentetis (Author, 2024) / (2024)
+      - Sitasi naratif Author (2024)
+      - URL / DOI langsung
+    """
+    violations = []
+    for b in concl_blocks:
+        el = b.get("el")
+        txt = b.get("text", "")
+        if el is not None:
+            for tg in el.iter(qn("w:tag")):
+                val = tg.get(qn("w:val")) or ""
+                if val.startswith("MENDELEY_CITATION_v3_"):
+                    violations.append(f"MendeleySDT({full_text(tg.getparent().getparent()).strip()[:40]})")
+            for fn in el.iter(qn("w:footnoteReference")):
+                violations.append(f"FootnoteRef(id={fn.get(qn('w:id'))})")
+            for en in el.iter(qn("w:endnoteReference")):
+                violations.append(f"EndnoteRef(id={en.get(qn('w:id'))})")
+        for m in CITATION_PAREN_RE.finditer(txt):
+            # Abaikan rentang tahun periode data semata seperti "(2021-2026)" bila tanpa nama penulis
+            seg = m.group(0)
+            if re.match(r"^\(\s*(?:19|20)\d{2}\s*[\-\u2013]\s*(?:19|20)\d{2}\s*\)$", seg):
+                continue
+            violations.append(f"ParenCite{seg}")
+        for _, _, lbl in _extract_citation_pairs(txt):
+            violations.append(f"KeyCite({lbl})")
+        for um in URL_OR_DOI_RE.finditer(txt):
+            violations.append(f"URL/DOI({um.group(0)[:45]})")
+    # Deduplikasi sambil mempertahankan urutan
+    seen = set()
+    uniq = []
+    for v in violations:
+        if v not in seen:
+            seen.add(v)
+            uniq.append(v)
+    return uniq
+
+
+def audit_bibliography_parity(sections, body_keys):
+    """
+    Memeriksa paritas 2-arah Sitasi In-Text <-> Daftar Pustaka, keutuhan entri terakhir,
+    perataan justify Daftar Pustaka, konjungsi kapital auto-Title-Case, mononim campuran,
+    serta aksara Arab tak ter-shape di Daftar Pustaka.
+    """
+    res = {
+        "bib_entries": 0,
+        "missing_in_bib": [],
+        "uncited_in_text": [],
+        "truncated_last_entry": None,
+        "justified_bib_paras": 0,
+        "titlecase_conj_entries": [],
+        "arabic_unshaped_risk": [],
+        "mixed_mononym_entries": [],
+    }
+    bib_blocks = [b for b in sections.get("daftar_pustaka", []) if b["kind"] == "p" and b["text"].strip()]
+    res["bib_entries"] = len(bib_blocks)
+    if not bib_blocks:
+        return res
+
+    # Kumpulkan sitasi in-text dari abstrak + bagian isi (kecuali kesimpulan tetap ikut dideteksi jika ada)
+    in_text_str = "\n".join(section_text(sections[k]) for k in (["abstrak"] + list(body_keys)))
+    cited_pairs = _extract_citation_pairs(in_text_str)
+    cited_by_key = {}
+    for norm_name, yr, lbl in cited_pairs:
+        cited_by_key.setdefault((norm_name, yr), lbl)
+
+    bib_parsed = []
+    for b in bib_blocks:
+        txt = b["text"].strip()
+        el = b["el"]
+        # Cek justify (w:jc="both")
+        ppr = el.find(qn("w:pPr"))
+        jc = ppr.find(qn("w:jc")) if ppr is not None else None
+        if jc is not None and jc.get(qn("w:val")) == "both":
+            res["justified_bib_paras"] += 1
+        # Cek konjungsi kapital auto-Title-Case
+        if BIB_TITLECASE_CONJ_RE.search(txt):
+            res["titlecase_conj_entries"].append(txt[:85])
+        # Cek format mononim campuran (mis. "NamaA, NamaB, NamaC, & NamaD, I.")
+        if MIXED_MONONYM_RE.search(txt):
+            res["mixed_mononym_entries"].append(txt[:80])
+        # Cek aksara Arab tanpa <w:rtl/> atau memakai italic tanpa font <w:cs/>
+        if ARABIC_CHAR_RE.search(txt):
+            bad_ar = False
+            for r in el.iter(qn("w:r")):
+                rt = _run_text(r)
+                if not ARABIC_CHAR_RE.search(rt):
+                    continue
+                rpr = r.find(qn("w:rPr"))
+                has_rtl = rpr is not None and rpr.find(qn("w:rtl")) is not None
+                has_i = _run_flag(r, "w:i")
+                rfonts = rpr.find(qn("w:rFonts")) if rpr is not None else None
+                cs_font = (rfonts.get(qn("w:cs")) or "") if rfonts is not None else ""
+                if (not has_rtl) or (has_i and not cs_font):
+                    bad_ar = True
+                    break
+            if bad_ar:
+                res["arabic_unshaped_risk"].append(txt[:85])
+
+        # Parse tahun & blok penulis untuk paritas 2-arah
+        ym = re.search(r"\(((?:1[5-9]|20)\d{2})[a-z]?\)", txt)
+        yr = ym.group(1) if ym else ""
+        author_head = txt[:ym.start()] if ym else txt[:60]
+        author_norm = _strip_diacritics_ascii(author_head).replace("'", "").replace("-", "")
+        author_tokens = re.findall(r"[a-z]{2,}", author_norm)
+        bib_parsed.append((txt, yr, author_norm, set(author_tokens)))
+
+    # 1. Sitasi in-text yang tidak ditemukan di Daftar Pustaka
+    for (norm_name, yr), lbl in sorted(cited_by_key.items()):
+        found = any(
+            (byr == yr and (norm_name in atoks or norm_name in anorm))
+            for _, byr, anorm, atoks in bib_parsed
+        )
+        if not found:
+            res["missing_in_bib"].append(lbl)
+
+    # 2. Entri Daftar Pustaka yang tidak tersitir di teks
+    in_text_norm = _strip_diacritics_ascii(in_text_str).replace("'", "").replace("-", "")
+    for txt, yr, anorm, atoks in bib_parsed:
+        if not yr:
+            continue
+        lead_tok = re.findall(r"[a-z]{3,}", anorm)
+        if not lead_tok:
+            continue
+        # Cocokkan bila nama utama (token pertama atau kedua untuk "al-..."/"ibn...") + tahun muncul di teks
+        cands = [lead_tok[0]] + (lead_tok[1:2] if lead_tok[0] in ("al", "ibn", "abu", "abd", "bin") and len(lead_tok) > 1 else [])
+        matched = any(
+            (c in in_text_norm and re.search(rf"\b{re.escape(c)}[^\n]{{0,60}}\b{yr}\b", in_text_norm))
+            for c in cands
+        )
+        if not matched:
+            res["uncited_in_text"].append(txt[:75])
+
+    # 3. Cek entri terakhir terpotong di tengah kalimat
+    last_txt = bib_blocks[-1]["text"].strip()
+    if not re.search(r"(?:[.?!)]|https?://\S+|doi\.org/\S+)\s*$", last_txt):
+        res["truncated_last_entry"] = last_txt[-90:]
+
+    return res
+
+
+def audit_ooxml_layout_and_bidi(doc, sections):
+    """Memeriksa anti-orphan Heading/Kutipan, anti-split Bagan 1-kolom, & risiko BiDi Arab inline."""
+    out = {
+        "orphan_headings_no_keepnext": 0,
+        "quote_blocks_no_keepnext": 0,
+        "diagram_tables_splittable": 0,
+        "rtl_run_with_ltr_punct": 0,
+        "space_before_arabic_comma": 0,
+        "padded_quote_spaces": 0,
+        "inline_arabic_punct_no_lrm": 0,
+        "lrm_count": 0,
+    }
+    paras = list(doc.element.body.iter(qn("w:p")))
+    for idx, p in enumerate(paras):
+        txt = full_text(p).strip()
+        if not txt:
+            continue
+        out["lrm_count"] += txt.count(LRM_CHAR)
+        ppr = p.find(qn("w:pPr"))
+        has_keep_next = ppr is not None and ppr.find(qn("w:keepNext")) is not None
+        pstyle = ""
+        if ppr is not None and ppr.find(qn("w:pStyle")) is not None:
+            pstyle = (ppr.find(qn("w:pStyle")).get(qn("w:val")) or "").lower()
+
+        if "heading" in pstyle and not has_keep_next:
+            out["orphan_headings_no_keepnext"] += 1
+
+        # Cek pasangan Bait/Data -> Arab -> Terjemahan tanpa keepNext
+        nxt_txt = full_text(paras[idx + 1]).strip() if idx + 1 < len(paras) else ""
+        if (re.match(r"^(?:Bait|Data|Larik|Kutipan)\s+\d+", txt) or (is_arabic_dominant(txt) and nxt_txt.startswith("Terjemahan:"))):
+            if nxt_txt and not has_keep_next:
+                out["quote_blocks_no_keepnext"] += 1
+
+        # Cek spasi sebelum koma Arab ( ،) dan spasi di dalam tanda petik (" teks ")
+        out["space_before_arabic_comma"] += len(re.findall(r"\S\s+\u060C", txt))
+        out["padded_quote_spaces"] += len(re.findall(r'(?<!\w)"\s+[^"\n]{2,60}"|"(?:[^"\n]{2,60})\s+"(?!\w)', txt))
+
+        # Cek BiDi inline pada paragraf Indonesia yang memuat kutipan Arab
+        if ARABIC_CHAR_RE.search(txt) and not is_arabic_dominant(txt):
+            for r in p.iter(qn("w:r")):
+                rt = _run_text(r)
+                if not rt:
+                    continue
+                rpr = r.find(qn("w:rPr"))
+                is_rtl = rpr is not None and rpr.find(qn("w:rtl")) is not None
+                if is_rtl and re.search(r'[()\[\]"]', rt):
+                    out["rtl_run_with_ltr_punct"] += 1
+            # Cek tanda baca LTR ()[]", menempel langsung ke huruf Arab tanpa LRM
+            if re.search(r'[\u0621-\u064A\u064B-\u0652][)\]",\u060C]|[(["\u060C][\u0621-\u064A]', txt):
+                if LRM_CHAR not in txt:
+                    out["inline_arabic_punct_no_lrm"] += 1
+
+    # Cek tabel 1-kolom (pola Bagan Kerangka Berpikir) yang bisa terbelah lintas halaman
+    for tbl in doc.tables:
+        trs = tbl._tbl.findall(qn("w:tr"))
+        if len(trs) >= 3 and all(len(tr.findall(qn("w:tc"))) == 1 for tr in trs):
+            splittable = False
+            for tr in trs[:-1]:
+                trpr = tr.find(qn("w:trPr"))
+                has_cs = trpr is not None and trpr.find(qn("w:cantSplit")) is not None
+                ps_in_tr = tr.findall(".//" + qn("w:p"))
+                has_kn = any(
+                    (pp.find(qn("w:pPr")) is not None and pp.find(qn("w:pPr")).find(qn("w:keepNext")) is not None)
+                    for pp in ps_in_tr
+                )
+                if not (has_cs and has_kn):
+                    splittable = True
+                    break
+            if splittable:
+                out["diagram_tables_splittable"] += 1
+    return out
+
+
+# ---------------------------------------------------------------------------
 # AUDIT HIGIENE
 # ---------------------------------------------------------------------------
 
-def audit_manuscript(docx_path, check_pages=False, cfg=None, mode=None, export_png_dir=None):
-    """Menjalankan audit higiene, bold terstruktur, variasi kalimat, SDT, OOXML tabel, & metadata luar."""
+def audit_manuscript(docx_path, check_pages=False, cfg=None, mode=None, export_png_dir=None, genre="auto"):
+    """Menjalankan audit higiene, bold terstruktur, variasi kalimat, SDT, OOXML tabel/BiDi,
+    larangan sitasi di Kesimpulan, paritas 2-arah Daftar Pustaka, & metadata luar."""
     cfg = cfg or load_config()
     active_mode = mode or cfg.get("mode", "pure-narrative")
     doc = Document(docx_path)
     body = doc.element.body
     all_text = full_text(body)
     sections, headings = split_sections(doc, cfg.get("section_aliases"))
+    active_genre = detect_genre(headings) if genre == "auto" else genre
+    body_keys = body_sections_for_genre(active_genre)
+    labels = section_labels_for_genre(active_genre)
 
     code_rx = re.compile(r"\b(?:" + "|".join(cfg["internal_code_patterns"]) + r")\b") if cfg["internal_code_patterns"] else None
     label_rx = re.compile(cfg["allowed_bold_label_regex"])
@@ -492,10 +751,10 @@ def audit_manuscript(docx_path, check_pages=False, cfg=None, mode=None, export_p
         if "Terjemahan:" in txt:
             terj_ital += 1
 
-    # Bold acak & variasi kalimat per paragraf: hanya paragraf narasi (abstrak + 4 bagian inti).
+    # Bold acak & variasi kalimat per paragraf: hanya paragraf narasi (abstrak + bagian isi).
     unstructured_bold_paras = []
     sent_counts = []
-    narrative_keys = ["abstrak"] + BODY_SECTIONS
+    narrative_keys = ["abstrak"] + body_keys
     for key in narrative_keys:
         for b in sections[key]:
             if b["kind"] != "p":
@@ -508,7 +767,7 @@ def audit_manuscript(docx_path, check_pages=False, cfg=None, mode=None, export_p
                 sent_counts.append(sc)
             flagged = unstructured_bold_runs(b["el"], label_rx)
             if flagged:
-                unstructured_bold_paras.append((SECTION_LABELS[key], ptxt[:50], flagged[:3]))
+                unstructured_bold_paras.append((labels[key], ptxt[:50], flagged[:3]))
 
     if sent_counts:
         dist = {}
@@ -552,13 +811,16 @@ def audit_manuscript(docx_path, check_pages=False, cfg=None, mode=None, export_p
     membuktikan_cnt = len(re.findall(r"\bmembuktikan\b", all_text, re.I))
     absolute_claims = len(re.findall(r"\b(membuktikan|memastikan|menjamin|mutlak|pasti)\b", all_text, re.I))
     meta = read_docx_metadata(docx_path)
+    concl_cites = check_conclusion_citations(sections["kesimpulan"])
+    bib_audit = audit_bibliography_parity(sections, body_keys)
+    layout_bidi = audit_ooxml_layout_and_bidi(doc, sections)
 
-    body_words = sum(count_words(section_text(sections[k]))[0] for k in BODY_SECTIONS)
+    body_words = sum(count_words(section_text(sections[k]))[0] for k in body_keys)
     abs_words = count_words(section_text(sections["abstrak"]))[0]
 
-    print(f"=== AUDIT MANUSKRIP: {docx_path} (mode={active_mode}) ===")
-    print(f"  Sections detected={[SECTION_LABELS[k] for k, _ in headings]}")
-    print(f"  Words: Abstrak={abs_words} | Body(A-D)={body_words}  (rincian: subperintah wordcount)")
+    print(f"=== AUDIT MANUSKRIP: {docx_path} (mode={active_mode}, genre={active_genre}) ===")
+    print(f"  Sections detected={[labels[k] for k, _ in headings]}")
+    print(f"  Words: Abstrak={abs_words} | Body={body_words}  (rincian: subperintah wordcount)")
     code_note = " (diizinkan pada mode coded-tables)" if active_mode == "coded-tables" else ""
     print(f"  Tables={len(doc.tables)} (noTblHeader={tables_missing_header}, noCantSplit={tables_missing_cantsplit}) | "
           f"Codes={len(codes)}{code_note} | Diacritics={len(diacs)} | AISymbols={len(ai_syms)} | "
@@ -568,9 +830,31 @@ def audit_manuscript(docx_path, check_pages=False, cfg=None, mode=None, export_p
         print(f"    - [{sec}] '{head}...' bold={flagged}")
     print(f"  ItalicPlatformNames={italic_names} | TerjemahanItal={terj_ital} | HasAbstrak={has_abs}")
     print(f"  Membuktikan={membuktikan_cnt} | AbsoluteClaimVerbs={absolute_claims}")
+    print(f"  ConclusionCitations={len(concl_cites)} (WAJIB 0) -> {concl_cites[:10]}")
+    print(f"  BibAudit: entries={bib_audit['bib_entries']} | missingInBib={len(bib_audit['missing_in_bib'])} "
+          f"| uncitedInText={len(bib_audit['uncited_in_text'])} | truncatedLast={bool(bib_audit['truncated_last_entry'])} "
+          f"| justified={bib_audit['justified_bib_paras']} | titleCaseConj={len(bib_audit['titlecase_conj_entries'])} "
+          f"| arabicUnshapedRisk={len(bib_audit['arabic_unshaped_risk'])} | mixedMononym={len(bib_audit['mixed_mononym_entries'])}")
+    if bib_audit["missing_in_bib"]:
+        print(f"    - Sitasi in-text absen di Daftar Pustaka: {bib_audit['missing_in_bib'][:10]}")
+    if bib_audit["truncated_last_entry"]:
+        print(f"    - Entri terakhir Daftar Pustaka tampak terpotong: {bib_audit['truncated_last_entry']!r}")
+    print(f"  LayoutBiDi={json.dumps(layout_bidi)}")
     print(f"  Total <w:sdt>={total_sdt} | Mendeley v3={v3_count} | MENDELEY_BIBLIOGRAPHY={has_mb}")
     print(f"  ExternalMetaFlags={len(meta['suspect_flags'])} -> {meta['suspect_flags']}")
     print(f"  PatternChecks={json.dumps(checks)}")
+    if active_genre in ("proposal-skripsi", "skripsi-tesis"):
+        # Checklist komponen fleksibel (tiap kampus/instansi dapat memiliki sistematika berbeda)
+        comp_checks = {
+            "rumusan_masalah": bool(re.search(r"rumusan\s+masalah|fokus\s+penelitian", all_text, re.I)),
+            "tujuan_penelitian": bool(re.search(r"tujuan\s+penelitian", all_text, re.I)),
+            "kajian_teori": bool(sections["landasan_teori"] or re.search(r"kajian\s+teori|landasan\s+teori|tinjauan\s+pustaka", all_text, re.I)),
+            "penelitian_terdahulu": bool(re.search(r"penelitian\s+terdahulu|kajian\s+terdahulu|studi\s+terdahulu", all_text, re.I)),
+            "kerangka_teori_berpikir": bool(re.search(r"kerangka\s+(?:teori|berpikir|konseptual)", all_text, re.I)),
+            "metode_penelitian": bool(sections["metode"]),
+            "daftar_pustaka": bool(sections["daftar_pustaka"]),
+        }
+        print(f"  ProposalChecklist (fleksibel sesuai pedoman instansi)={json.dumps(comp_checks)}")
     if sent_counts and len(set(sent_counts)) <= 2 and len(sent_counts) >= 6:
         print("  PERIKSA: jumlah kalimat per paragraf nyaris seragam (<= 2 variasi). Variasikan sesuai bobot gagasan.")
 
@@ -591,15 +875,24 @@ SCOPES = {
 }
 
 
-def wordcount_report(docx_path, target=None, scope="body", min_words=None, max_words=None, cfg=None, word_com=False):
+def wordcount_report(docx_path, target=None, scope="body", min_words=None, max_words=None, cfg=None, word_com=False, genre="auto"):
     """Menghitung kata per bagian, membandingkannya dengan jatah, dan memberi status per bagian."""
     cfg = cfg or load_config()
     doc = Document(docx_path)
     sections, headings = split_sections(doc, cfg.get("section_aliases"))
-    in_scope = SCOPES[scope]
+    active_genre = detect_genre(headings) if genre == "auto" else genre
+    body_keys = body_sections_for_genre(active_genre)
+    labels = section_labels_for_genre(active_genre)
+    dynamic_scopes = {
+        "body": body_keys,
+        "abstract+body": ["abstrak"] + body_keys,
+        "all-except-references": ["judul", "abstrak", "kata_kunci"] + body_keys + ["ucapan_terima_kasih", "lampiran"],
+        "all": SECTION_ORDER,
+    }
+    in_scope = dynamic_scopes[scope]
     tol = float(cfg["section_tolerance_pct"])
     shares = cfg["word_budget_shares"]
-    share_total = sum(shares.get(k, 0) for k in BODY_SECTIONS) or 100
+    share_total = sum(shares.get(k, 0) for k in body_keys) or 100
 
     stats = {}
     for key in SECTION_ORDER:
@@ -611,14 +904,14 @@ def wordcount_report(docx_path, target=None, scope="body", min_words=None, max_w
         stats[key] = {"words": words, "arabic": arabic, "sentences": sentences, "paras": paras, "cites": cites}
 
     total_scope = sum(stats[k]["words"] for k in in_scope)
-    non_body_in_scope = sum(stats[k]["words"] for k in in_scope if k not in BODY_SECTIONS)
+    non_body_in_scope = sum(stats[k]["words"] for k in in_scope if k not in body_keys)
     body_target = (target - non_body_in_scope) if target else None
 
-    print(f"=== JATAH KATA PER BAGIAN: {docx_path} ===")
-    print(f"  Lingkup hitung : {scope} -> {', '.join(SECTION_LABELS[k] for k in in_scope)}")
+    print(f"=== JATAH KATA PER BAGIAN: {docx_path} (genre={active_genre}) ===")
+    print(f"  Lingkup hitung : {scope} -> {', '.join(labels[k] for k in in_scope)}")
     if target:
-        print(f"  Target total   : {target} kata | target body A-D = {body_target} kata | toleransi per bagian ±{tol:g}%")
-    missing = [SECTION_LABELS[k] for k in BODY_SECTIONS if not any(h == k for h, _ in headings)]
+        print(f"  Target total   : {target} kata | target body = {body_target} kata | toleransi per bagian ±{tol:g}%")
+    missing = [labels[k] for k in body_keys if not any(h == k for h, _ in headings)]
     if missing:
         print(f"  PERINGATAN     : heading tidak terdeteksi untuk {missing}. Periksa gaya heading atau tambahkan 'section_aliases' di konfigurasi.")
     print("-" * 104)
@@ -626,11 +919,11 @@ def wordcount_report(docx_path, target=None, scope="body", min_words=None, max_w
     print("-" * 104)
     for key in SECTION_ORDER:
         s = stats[key]
-        if s["words"] == 0 and key not in BODY_SECTIONS:
+        if s["words"] == 0 and key not in body_keys:
             continue
         per_k = (s["cites"] / s["words"] * 1000) if s["words"] else 0.0
         budget, diff_txt, status = "", "", ""
-        if key in BODY_SECTIONS and body_target:
+        if key in body_keys and body_target and active_genre == "article":
             budget_val = round(body_target * shares.get(key, 0) / share_total)
             budget = str(budget_val)
             if budget_val:
@@ -642,7 +935,7 @@ def wordcount_report(docx_path, target=None, scope="body", min_words=None, max_w
             budget = f"{lo}-{hi}"
             status = "OK" if lo <= s["words"] <= hi else ("KURANG" if s["words"] < lo else "LEBIH")
         mark = "" if key in in_scope else " (di luar lingkup)"
-        print(f"  {SECTION_LABELS[key] + mark:<26}{s['words']:>7}{s['arabic']:>7}{s['sentences']:>6}{s['paras']:>6}"
+        print(f"  {labels[key] + mark:<26}{s['words']:>7}{s['arabic']:>7}{s['sentences']:>6}{s['paras']:>6}"
               f"{s['cites']:>8}{per_k:>10.1f}{budget:>8}{diff_txt:>10}  {status}")
     print("-" * 104)
     print(f"  TOTAL LINGKUP  : {total_scope} kata")
@@ -654,8 +947,8 @@ def wordcount_report(docx_path, target=None, scope="body", min_words=None, max_w
         hi = max_words or float("inf")
         verdict = "DALAM RENTANG" if lo <= total_scope <= hi else "DI LUAR RENTANG"
         print(f"  Rentang jurnal : {min_words or '-'} s.d. {max_words or '-'} -> {verdict}")
-    arabic_body = sum(stats[k]["arabic"] for k in BODY_SECTIONS)
-    body_words = sum(stats[k]["words"] for k in BODY_SECTIONS)
+    arabic_body = sum(stats[k]["arabic"] for k in body_keys)
+    body_words = sum(stats[k]["words"] for k in body_keys)
     if body_words:
         print(f"  Token Arab body: {arabic_body} ({arabic_body / body_words * 100:.1f}% dari body). "
               "Kutipan verbatim ikut terhitung oleh Word; pastikan analisis Indonesia tetap dominan.")
@@ -693,16 +986,19 @@ def _norm_number(tok):
     return tok.replace(" ", "").replace(",", ".").rstrip(".")
 
 
-def consistency_report(docx_path, cfg=None):
+def consistency_report(docx_path, cfg=None, genre="auto"):
     cfg = cfg or load_config()
     doc = Document(docx_path)
     sections, headings = split_sections(doc, cfg.get("section_aliases"))
+    active_genre = detect_genre(headings) if genre == "auto" else genre
+    body_keys = body_sections_for_genre(active_genre)
+    labels = section_labels_for_genre(active_genre)
     threshold = float(cfg["redundancy_threshold"])
     issues = 0
 
-    body_text = "\n".join(section_text(sections[k]) for k in BODY_SECTIONS)
+    body_text = "\n".join(section_text(sections[k]) for k in body_keys)
     body_low = body_text.lower()
-    print(f"=== KONSISTENSI LINTAS BAGIAN: {docx_path} ===")
+    print(f"=== KONSISTENSI LINTAS BAGIAN: {docx_path} (genre={active_genre}) ===")
 
     # 1. Angka di abstrak harus muncul di isi.
     abs_text = section_text(sections["abstrak"])
@@ -710,28 +1006,24 @@ def consistency_report(docx_path, cfg=None):
     body_nums = {_norm_number(n) for n in num_rx.findall(body_text)}
     abs_nums = [_norm_number(n) for n in num_rx.findall(abs_text)]
     missing_nums = sorted({n for n in abs_nums if n not in body_nums})
-    print(f"  1. Angka abstrak tanpa padanan di isi A-D: {len(missing_nums)} {missing_nums[:12]}")
+    print(f"  1. Angka abstrak tanpa padanan di isi: {len(missing_nums)} {missing_nums[:12]}")
     issues += len(missing_nums)
 
     # 2. Kata kunci harus muncul di isi.
     kw_text = section_text(sections["kata_kunci"])
     keywords = [k.strip(" .;") for k in re.split(r"[,;]", kw_text) if k.strip(" .;")]
     missing_kw = [k for k in keywords if k.lower() not in body_low]
-    print(f"  2. Kata kunci ({len(keywords)}) yang tidak muncul di isi A-D: {len(missing_kw)} {missing_kw}")
+    print(f"  2. Kata kunci ({len(keywords)}) yang tidak muncul di isi: {len(missing_kw)} {missing_kw}")
     issues += len(missing_kw)
 
-    # 3. Sitasi baru di Kesimpulan (heuristik nama + tahun).
-    earlier = set()
-    for k in ["pendahuluan", "metode", "hasil_pembahasan"]:
-        earlier |= _citation_keys(section_text(sections[k]))
-    concl_keys = _citation_keys(section_text(sections["kesimpulan"]))
-    new_in_concl = sorted(concl_keys - earlier)
-    print(f"  3. Sitasi di Kesimpulan yang belum muncul sebelumnya (heuristik): {len(new_in_concl)} {new_in_concl}")
-    issues += len(new_in_concl)
+    # 3. Larangan mutlak sitasi/rujukan bentuk apa pun di Kesimpulan (WAJIB 0).
+    concl_violations = check_conclusion_citations(sections["kesimpulan"])
+    print(f"  3. Sitasi/rujukan bentuk apa pun di Kesimpulan (WAJIB 0): {len(concl_violations)} {concl_violations}")
+    issues += len(concl_violations)
 
     # 4. Kalimat berulang lintas bagian (Jaccard shingle 4-kata).
     sents = []
-    for k in BODY_SECTIONS:
+    for k in body_keys:
         for b in sections[k]:
             if b["kind"] != "p" or is_arabic_dominant(b["text"]):
                 continue
@@ -751,8 +1043,8 @@ def consistency_report(docx_path, cfg=None):
     dup.sort(key=lambda x: -x[0])
     print(f"  4. Pasangan kalimat sangat mirip (Jaccard >= {threshold:g}): {len(dup)}")
     for jac, s1, s2 in dup[:10]:
-        print(f"     - {jac:.2f} [{SECTION_LABELS[s1[0]]}] {s1[1][:80]}")
-        print(f"            [{SECTION_LABELS[s2[0]]}] {s2[1][:80]}")
+        print(f"     - {jac:.2f} [{labels[s1[0]]}] {s1[1][:80]}")
+        print(f"            [{labels[s2[0]]}] {s2[1][:80]}")
     issues += len(dup)
 
     # 5. Kalimat abstrak yang disalin hampir verbatim ke isi (informasi).
@@ -778,7 +1070,7 @@ def consistency_report(docx_path, cfg=None):
             idx = i
             break
     if idx is None:
-        print("  6. Subbab 'Pembahasan' tidak ditemukan sebagai heading terpisah (lewati bila jurnal tidak memisahkannya).")
+        print("  6. Subbab 'Pembahasan' tidak ditemukan sebagai heading terpisah (lewati bila jurnal/proposal tidak memisahkannya).")
     else:
         nxt = next((b["text"] for b in blocks[idx + 1:] if b["kind"] == "p" and len(b["text"].strip()) > 60), "")
         first = (split_sentences(nxt) or [""])[0]
@@ -787,6 +1079,19 @@ def consistency_report(docx_path, cfg=None):
         print(f"  6. Pembuka Pembahasan: {verdict}")
         print(f"     > {first[:110]}")
         issues += 1 if cites_first else 0
+
+    # 7. Paritas 2-arah Sitasi In-Text <-> Daftar Pustaka & keutuhan entri terakhir.
+    bib_audit = audit_bibliography_parity(sections, body_keys)
+    print(f"  7. Paritas Sitasi <-> Daftar Pustaka ({bib_audit['bib_entries']} entri): "
+          f"absenDiDapus={len(bib_audit['missing_in_bib'])} | takTersitir={len(bib_audit['uncited_in_text'])} | "
+          f"entriAkhirTerpotong={bool(bib_audit['truncated_last_entry'])}")
+    if bib_audit["missing_in_bib"]:
+        print(f"     - Sitasi in-text tanpa entri Daftar Pustaka: {bib_audit['missing_in_bib'][:12]}")
+    if bib_audit["uncited_in_text"]:
+        print(f"     - Entri Daftar Pustaka tidak tersitir di teks: {bib_audit['uncited_in_text'][:12]}")
+    if bib_audit["truncated_last_entry"]:
+        print(f"     - Entri terakhir Daftar Pustaka terpotong: {bib_audit['truncated_last_entry']!r}")
+    issues += len(bib_audit["missing_in_bib"]) + len(bib_audit["uncited_in_text"]) + (1 if bib_audit["truncated_last_entry"] else 0)
 
     print(f"  TOTAL TEMUAN UNTUK DITINJAU: {issues}")
 
@@ -800,10 +1105,11 @@ if __name__ == "__main__":
     ap.add_argument("--config", default=None, help="Berkas JSON konfigurasi audit (lihat audit-config.example.json)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    pa = sub.add_parser("audit", help="Audit higiene, bold, variasi kalimat, OOXML tabel, SDT, & metadata pada .docx")
+    pa = sub.add_parser("audit", help="Audit higiene, bold, variasi kalimat, OOXML tabel/BiDi, SDT, & metadata pada .docx")
     pa.add_argument("docx_path", help="Path berkas .docx")
     pa.add_argument("--pages", action="store_true", help="Ukur halaman, kata, & peta halaman bab via Word COM (Windows)")
     pa.add_argument("--mode", default=None, choices=["pure-narrative", "coded-tables"], help="Mode format data naskah")
+    pa.add_argument("--genre", default="auto", choices=["auto", "article", "proposal-skripsi", "skripsi-tesis"], help="Genre naskah (default: auto)")
     pa.add_argument("--export-png", default=None, help="Direktori ekspor PNG pratinjau halaman 1-3 (butuh --pages & pymupdf)")
     pa.add_argument("--config", dest="config_sub", default=None, help=argparse.SUPPRESS)
 
@@ -811,13 +1117,15 @@ if __name__ == "__main__":
     pw.add_argument("docx_path", help="Path berkas .docx")
     pw.add_argument("--target", type=int, default=None, help="Target total kata pada lingkup terpilih (mis. 5000)")
     pw.add_argument("--scope", default="body", choices=sorted(SCOPES), help="Bagian yang ikut dihitung (default: body)")
+    pw.add_argument("--genre", default="auto", choices=["auto", "article", "proposal-skripsi", "skripsi-tesis"], help="Genre naskah (default: auto)")
     pw.add_argument("--min", dest="min_words", type=int, default=None, help="Batas bawah jurnal (mis. 3000)")
     pw.add_argument("--max", dest="max_words", type=int, default=None, help="Batas atas jurnal (mis. 8000)")
     pw.add_argument("--word-com", action="store_true", help="Bandingkan dengan hitungan resmi Microsoft Word")
     pw.add_argument("--config", dest="config_sub", default=None, help=argparse.SUPPRESS)
 
-    pk = sub.add_parser("consistency", help="Cek pengulangan lintas bagian, abstrak vs. isi, kata kunci, sitasi Kesimpulan")
+    pk = sub.add_parser("consistency", help="Cek pengulangan lintas bagian, abstrak vs. isi, larangan sitasi Kesimpulan, & paritas Daftar Pustaka")
     pk.add_argument("docx_path", help="Path berkas .docx")
+    pk.add_argument("--genre", default="auto", choices=["auto", "article", "proposal-skripsi", "skripsi-tesis"], help="Genre naskah (default: auto)")
     pk.add_argument("--config", dest="config_sub", default=None, help=argparse.SUPPRESS)
 
     pp = sub.add_parser("prose", help="Metrik gaya prosa Indonesia (port humanizer-indonesia, MIT)")
@@ -852,14 +1160,16 @@ if __name__ == "__main__":
             cfg=load_config(config_path),
             mode=args.mode,
             export_png_dir=args.export_png,
+            genre=args.genre,
         )
     elif args.cmd == "wordcount":
         wordcount_report(
             args.docx_path, target=args.target, scope=args.scope, min_words=args.min_words,
             max_words=args.max_words, cfg=load_config(config_path), word_com=args.word_com,
+            genre=args.genre,
         )
     elif args.cmd == "consistency":
-        consistency_report(args.docx_path, cfg=load_config(config_path))
+        consistency_report(args.docx_path, cfg=load_config(config_path), genre=args.genre)
     elif args.cmd == "prose":
         import docx_prose_metrics
         sys.exit(

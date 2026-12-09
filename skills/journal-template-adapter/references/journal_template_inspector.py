@@ -26,6 +26,105 @@ from docx.oxml.ns import qn
 
 ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
 APA_INTEXT_RE = re.compile(r"\([A-Z][A-Za-z'\-]+(?:\s+(?:&|dan|and)\s+[A-Z][A-Za-z'\-]+|\s+(?:et al\.|dkk\.))?,\s*(?:1[5-9]|20)\d{2}[a-z]?\)")
+ISSN_RE = re.compile(r"\b(\d{4}-\d{3}[\dXx])\b")
+YEAR_RE = re.compile(r"\b(20\d{2})\b")
+DOUBLE_SLASH_DOI_RE = re.compile(r"doi\s*:?\s*[^\s]*//[^\s]*", re.I)
+
+
+def _xml_text(el):
+    return "".join(t.text or "" for t in el.iter(qn("w:t")))
+
+
+def _has_page_field(el):
+    for fld in el.iter(qn("w:fldSimple")):
+        if "PAGE" in (fld.get(qn("w:instr")) or "").upper():
+            return True
+    for instr in el.iter(qn("w:instrText")):
+        if "PAGE" in (instr.text or "").upper():
+            return True
+    return False
+
+
+def audit_cross_zone_consistency(doc):
+    """
+    Memeriksa konsistensi metadata template lintas zona:
+      - Header/badan atas halaman 1 vs kotak lisensi CC-BY vs header/footer section (default/first/even).
+      - Mendeteksi >2 ISSN (residu template jurnal lain), selisih tahun header vs footer,
+        DOI bermuatan '//' ganda, serta placeholder nomor halaman statis 'x' tanpa field PAGE.
+    """
+    zones = {
+        "page1_top": [],
+        "license_box": [],
+        "headers_footers": [],
+    }
+    # Kumpulkan 15 paragraf awal & tabel halaman 1 (termasuk kotak CC-BY)
+    for idx, p in enumerate(doc.paragraphs[:18]):
+        t = _xml_text(p._p).strip()
+        if not t:
+            continue
+        if re.search(r"creative commons|cc[\s.\-]*by|license|lisensi", t, re.I):
+            zones["license_box"].append(t)
+        elif idx < 10:
+            zones["page1_top"].append(t)
+    for tbl in doc.tables[:4]:
+        tt = _xml_text(tbl._tbl).strip()
+        if re.search(r"creative commons|cc[\s.\-]*by|license|lisensi", tt, re.I):
+            zones["license_box"].append(tt)
+
+    has_page_fld = False
+    static_x_footer = False
+    for sec in doc.sections:
+        for part in (
+            sec.header, sec.first_page_header, sec.even_page_header,
+            sec.footer, sec.first_page_footer, sec.even_page_footer,
+        ):
+            if part is None:
+                continue
+            try:
+                el = part._element
+            except Exception:
+                continue
+            txt = _xml_text(el).strip()
+            if txt:
+                zones["headers_footers"].append(txt)
+            if _has_page_field(el):
+                has_page_fld = True
+            if part in (sec.footer, sec.first_page_footer, sec.even_page_footer):
+                if re.search(r"(?:^|\s)x(?:\s|$)", txt, re.I):
+                    static_x_footer = True
+
+    issns_by_zone = {z: sorted({x.upper() for x in ISSN_RE.findall(" ".join(txts))}) for z, txts in zones.items()}
+    years_by_zone = {z: sorted(set(YEAR_RE.findall(" ".join(txts)))) for z, txts in zones.items()}
+    all_issns = sorted({i for vals in issns_by_zone.values() for i in vals})
+    double_slash_dois = DOUBLE_SLASH_DOI_RE.findall(
+        " ".join(zones["page1_top"] + zones["license_box"] + zones["headers_footers"])
+    )
+
+    issues = []
+    if len(all_issns) > 2:
+        issues.append(f"ISSN lintas zona >2 ({all_issns}) — cek residu kotak lisensi CC-BY/template lain: {issns_by_zone}")
+    if issns_by_zone["page1_top"] and issns_by_zone["license_box"]:
+        if not (set(issns_by_zone["page1_top"]) & set(issns_by_zone["license_box"])):
+            issues.append(
+                f"ISSN kotak lisensi CC-BY ({issns_by_zone['license_box']}) tidak cocok dengan header halaman 1 ({issns_by_zone['page1_top']})"
+            )
+    if years_by_zone["page1_top"] and years_by_zone["headers_footers"]:
+        if not (set(years_by_zone["page1_top"]) & set(years_by_zone["headers_footers"])):
+            issues.append(
+                f"Tahun header halaman 1 ({years_by_zone['page1_top']}) berbeda dengan header/footer ({years_by_zone['headers_footers']})"
+            )
+    if double_slash_dois:
+        issues.append(f"Placeholder DOI memuat '//' ganda: {double_slash_dois}")
+    if static_x_footer and not has_page_fld:
+        issues.append("Footer memuat placeholder nomor halaman statis 'x' tanpa field dinamis PAGE.")
+
+    return {
+        "issns_by_zone": issns_by_zone,
+        "years_by_zone": years_by_zone,
+        "has_page_field": has_page_fld,
+        "static_x_footer": static_x_footer,
+        "issues": issues,
+    }
 
 
 def inspect_docx_template(docx_path):
@@ -67,6 +166,11 @@ def inspect_docx_template(docx_path):
     print(f"  Paragraf={len(doc.paragraphs)} | Tabel={len(doc.tables)}")
     print(f"  Top Font Runs      : {font_counter.most_common(8)}")
     print(f"  Top (Font, Size)   : {size_counter.most_common(10)}")
+    cz = audit_cross_zone_consistency(doc)
+    print(f"  Lintas-Zona ISSN   : {cz['issns_by_zone']} | Tahun: {cz['years_by_zone']} | FieldPAGE={cz['has_page_field']}")
+    print(f"  Temuan Lintas-Zona : {len(cz['issues'])}")
+    for iss in cz["issues"]:
+        print(f"    [WARN] {iss}")
     print("  Cuplikan 12 paragraf awal template:")
     shown = 0
     for idx, p in enumerate(doc.paragraphs):

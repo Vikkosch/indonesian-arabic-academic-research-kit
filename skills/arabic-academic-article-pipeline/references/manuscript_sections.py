@@ -27,47 +27,67 @@ from docx.oxml.ns import qn
 
 ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
 
-# Urutan kanonik bagian artikel.
+# Urutan kanonik bagian naskah (mendukung artikel jurnal maupun proposal/skripsi/tesis).
 SECTION_ORDER = [
     "judul",
     "abstrak",
     "kata_kunci",
     "pendahuluan",
+    "landasan_teori",
     "metode",
     "hasil_pembahasan",
     "kesimpulan",
+    "ucapan_terima_kasih",
     "daftar_pustaka",
     "lampiran",
 ]
 
 BODY_SECTIONS = ["pendahuluan", "metode", "hasil_pembahasan", "kesimpulan"]
+PROPOSAL_BODY_SECTIONS = ["pendahuluan", "landasan_teori", "metode"]
+THESIS_BODY_SECTIONS = ["pendahuluan", "landasan_teori", "metode", "hasil_pembahasan", "kesimpulan"]
 
 SECTION_LABELS = {
     "judul": "Judul & Identitas",
     "abstrak": "Abstrak",
     "kata_kunci": "Kata Kunci",
     "pendahuluan": "A. Pendahuluan",
+    "landasan_teori": "Landasan Teori / Tinjauan Pustaka",
     "metode": "B. Metode Penelitian",
     "hasil_pembahasan": "C. Hasil dan Pembahasan",
     "kesimpulan": "D. Kesimpulan",
+    "ucapan_terima_kasih": "Ucapan Terima Kasih",
     "daftar_pustaka": "Daftar Pustaka",
     "lampiran": "Lampiran",
 }
 
-# Pola heading bawaan (Indonesia + Inggris). Diuji pada teks heading tanpa awalan "A." / "1.".
+PROPOSAL_SECTION_LABELS = dict(SECTION_LABELS, **{
+    "pendahuluan": "BAB I Pendahuluan",
+    "landasan_teori": "BAB II Landasan Teori",
+    "metode": "BAB III Metode Penelitian",
+    "hasil_pembahasan": "BAB IV Hasil dan Pembahasan",
+    "kesimpulan": "BAB V Penutup / Kesimpulan",
+})
+
+# Pola heading bawaan (Indonesia + Inggris). Diuji pada teks heading tanpa awalan "A." / "BAB I".
 DEFAULT_SECTION_PATTERNS = {
     "abstrak": [r"abstrak", r"abstract"],
     "kata_kunci": [r"kata[\s-]*kunci", r"keywords?"],
     "pendahuluan": [r"pendahuluan", r"latar belakang", r"introduction"],
+    "landasan_teori": [
+        r"landasan teori", r"kajian teori", r"tinjauan pustaka", r"kajian pustaka",
+        r"kerangka teori(?:tis)?", r"literature review", r"theoretical framework",
+    ],
     "metode": [r"metode", r"metodologi", r"methods?", r"methodology", r"research method"],
     "hasil_pembahasan": [r"hasil", r"results?", r"temuan", r"findings", r"discussion", r"pembahasan"],
     "kesimpulan": [r"kesimpulan", r"simpulan", r"penutup", r"conclusions?", r"closing"],
+    "ucapan_terima_kasih": [r"ucapan terima kasih", r"acknowledg(?:e)?ments?", r"pendanaan", r"funding"],
     "daftar_pustaka": [r"daftar pustaka", r"daftar rujukan", r"referensi", r"references",
                        r"bibliography", r"pustaka acuan"],
     "lampiran": [r"lampiran", r"appendix", r"appendices"],
 }
 
-PREFIX_RE = re.compile(r"^\s*(?:[A-Z]\.|[IVX]+\.|\d+(?:\.\d+)*\.?)\s+")
+PREFIX_RE = re.compile(r"^\s*(?:BAB\s+[IVX\d]+[\s.:\-]*|[A-Z]\.|[IVX]+\.|\d+(?:\.\d+)*\.?)\s*", re.I)
+BAB_ONLY_RE = re.compile(r"^\s*BAB\s+([IVX]+|\d+)\s*$", re.I)
 
 
 def full_text(el):
@@ -174,45 +194,91 @@ def detect_heading(block, patterns, current_section):
         return None
     letters = re.sub(r"[^A-Za-z]", "", raw)
     is_caps = bool(letters) and letters.isupper()
-    has_main_prefix = bool(re.match(r"^\s*(?:[A-Z]|[IVX]+)\.\s+", raw))
+    has_main_prefix = bool(re.match(r"^\s*(?:BAB\s+[IVX\d]+\b|[A-Z]\.\s+|[IVX]+\.\s+)", raw, re.I))
     text = PREFIX_RE.sub("", raw).strip().rstrip(":").strip()
-    short_bold = block["bold"] and len(text.split()) <= 4
+    short_bold = block["bold"] and len(text.split()) <= 5
     if not (level == 1 or style == "title" or is_caps or has_main_prefix or short_bold):
         return None
     for key, rx in patterns.items():
         if rx.search(text):
-            # Bagian hanya bergerak maju; subbab "Hasil"/"Pembahasan" di dalam C,
-            # atau kata serupa di bagian akhir, tidak membuka ulang bagian sebelumnya.
+            # Jangan biarkan subbab 'A. Latar Belakang' membuka ulang pendahuluan bila sudah di dalam pendahuluan,
+            # dan bagian utama hanya bergerak maju sesuai SECTION_ORDER.
             if SECTION_ORDER.index(key) <= SECTION_ORDER.index(current_section):
                 return None
             return key
     return None
 
 
+def detect_genre(headings, blocks=None):
+    """Mendeteksi genre naskah secara heuristik: article | proposal-skripsi | skripsi-tesis."""
+    h_keys = {k for k, _ in headings}
+    h_texts = " ".join(h for _, h in headings)
+    has_bab = bool(re.search(r"\bBAB\s+[IVX\d]+\b", h_texts, re.I))
+    if not has_bab and blocks:
+        has_bab = any(BAB_ONLY_RE.match(b["text"].strip()) for b in blocks if b["kind"] == "p")
+    if has_bab or "landasan_teori" in h_keys:
+        if "hasil_pembahasan" in h_keys or "kesimpulan" in h_keys:
+            return "skripsi-tesis"
+        return "proposal-skripsi"
+    return "article"
+
+
+def body_sections_for_genre(genre):
+    if genre == "proposal-skripsi":
+        return list(PROPOSAL_BODY_SECTIONS)
+    if genre == "skripsi-tesis":
+        return list(THESIS_BODY_SECTIONS)
+    return list(BODY_SECTIONS)
+
+
+def section_labels_for_genre(genre):
+    if genre in ("proposal-skripsi", "skripsi-tesis"):
+        return PROPOSAL_SECTION_LABELS
+    return SECTION_LABELS
+
+
 def split_sections(doc, extra_aliases=None):
     """
-    Memetakan seluruh blok ke bagian kanonik. Mengembalikan:
+    Memetakan seluruh blok ke bagian kanonik (mendukung heading 1 baris maupun 2 baris 'BAB I' + 'PENDAHULUAN').
+    Mengembalikan:
       sections : dict kunci -> list blok isi (heading bagian tidak ikut dihitung)
       headings : list (kunci, teks heading)
-    Blok sebelum heading pertama dianggap 'judul' (judul artikel + identitas penulis).
+    Blok sebelum heading pertama dianggap 'judul' (judul + identitas penulis / sampul).
     """
     patterns = compile_patterns(extra_aliases)
     sections = {k: [] for k in SECTION_ORDER}
     headings = []
     current = "judul"
-    for block in iter_blocks(doc):
+    blocks = list(iter_blocks(doc))
+    i = 0
+    while i < len(blocks):
+        block = blocks[i]
+        raw = block["text"].strip()
+        # Tangani heading 2 baris khas skripsi/proposal: baris 1 'BAB II', baris 2 'LANDASAN TEORI'
+        if block["kind"] == "p" and BAB_ONLY_RE.match(raw) and i + 1 < len(blocks):
+            nxt = blocks[i + 1]
+            nxt_raw = nxt["text"].strip()
+            if nxt["kind"] == "p" and nxt_raw and len(nxt_raw) <= 60:
+                combined = dict(nxt, text=f"{raw} {nxt_raw}", bold=(block["bold"] or nxt["bold"]))
+                key2 = detect_heading(combined, patterns, current)
+                if key2:
+                    current = key2
+                    headings.append((key2, f"{raw} {nxt_raw}"))
+                    i += 2
+                    continue
         key = detect_heading(block, patterns, current)
         if key:
             current = key
-            headings.append((key, block["text"].strip()))
+            headings.append((key, raw))
             # Paragraf "Kata kunci: a, b, c" / "Abstrak: ..." membawa isi di baris yang sama.
-            raw = block["text"].strip()
             m = re.match(r"^\s*(kata[\s-]*kunci|keywords?|abstrak|abstract)\s*:\s*(.+)$", raw, re.I)
             if m and m.group(2).strip():
                 sections[key].append(dict(block, text=m.group(2).strip()))
+            i += 1
             continue
-        if block["text"].strip():
+        if raw:
             sections[current].append(block)
+        i += 1
     return sections, headings
 
 

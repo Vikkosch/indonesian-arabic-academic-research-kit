@@ -16,18 +16,22 @@ Dokumen ini menjadi pegangan operasional skill `journal-template-adapter` untuk 
 
 ---
 
-## 2. Daftar Periksa 10 Titik Pasca-Rakit `.docx` Template
+## 2. Daftar Periksa 14 Titik Pasca-Rakit `.docx` Template & PDF Ekspor
 
 1. [ ] Ukuran kertas & margin cocok 100% dengan shell template (mis. JIS B5 `18,2 x 25,7 cm` atau A4 `21,0 x 29,7 cm`).
 2. [ ] `strict_font_gate.py` mengembalikan **`0` pelanggaran** pada `w:sz`, `w:szCs`, `rFonts`, dan `<w:pPr><w:rPr>` (*paragraph mark*).
 3. [ ] Tidak ada font residu asing (mis. `Bookman Old Style`, `Calibri`, atau `Times New Roman` pada teks Latin di template `Bell MT`).
-4. [ ] Koma Latin `, ` di dalam deretan kata Arab inline sudah dipisahkan ke run LTR (`split_ltr_comma_inside_arabic_runs`).
-5. [ ] Tahun pada `word/header*.xml` sudah diperbarui ke tahun/edisi berjalan (termasuk run tahun yang terpecah lintas `<w:r>`).
-6. [ ] Seluruh `<w:sdt>` sitasi Mendeley Cite v3, `MENDELEY_BIBLIOGRAPHY`, `customXml/`, dan **`word/webextensions/*`** utuh 100%.
-7. [ ] Metadata luar (`python-docx`, `docProps/custom.xml`, karakter tak kasatmata) bersih melalui `clean-meta`.
-8. [ ] Pratinjau PNG Halaman 1 (ekspor Word COM) memastikan judul, afiliasi, dan kotak abstrak bilingual muat rapi tanpa terpotong janggal.
-9. [ ] Peta halaman per bab Word COM (`SecPage[...]`) sesuai syarat proporsi jurnal (mis. Pendahuluan 2–3 halaman).
-10. [ ] Alamat surel korespondensi dan nama penulis sudah diverifikasi huruf demi huruf tanpa typo.
+4. [ ] Audit lintas-zona (`journal_template_inspector.py inspect-docx`): P-ISSN, E-ISSN, Tahun, dan DOI konsisten antara Header hlm. 1, kotak lisensi CC-BY, dan Footer ganjil/genap (`0` residu ISSN jurnal lain, `0` `//` ganda DOI, serta nomor halaman memakai field `PAGE` bukan huruf statis `x`).
+5. [ ] BiDi inline Arab (`ooxml_template_merger.py fix-layout`): tanda kurung `()`, `[]`, kutip `"`, dan koma LTR sudah di luar run `<w:rtl/>`, LRM (`U+200E`) terpasang di batas Arab–tanda baca LTR, dan `0` spasi sebelum koma Arab (` ،`).
+6. [ ] Daftar Pustaka rata kiri (`left`, bukan `justify` yang meregangkan spasi di atas URL DOI), entri beraksara Arab ber-`<w:rtl/>` + font `<w:cs>` non-miring, entri terakhir utuh (tidak terpotong), dan paritas 2-arah 100% dengan sitasi in-text.
+7. [ ] Anti-orphan & anti-split: Heading, pasangan `Bait/Data -> Arab -> Terjemahan:`, dan tabel Bagan 1-kolom memiliki `<w:keepNext/>` & `<w:cantSplit/>`.
+8. [ ] Tahun pada `word/header*.xml` & `word/footer*.xml` sudah diperbarui ke tahun/edisi berjalan (termasuk run tahun terpecah lintas `<w:r>`).
+9. [ ] Seluruh `<w:sdt>` sitasi Mendeley Cite v3, `MENDELEY_BIBLIOGRAPHY`, `customXml/`, dan **`word/webextensions/*`** utuh 100%.
+10. [ ] Metadata luar (`python-docx`, `docProps/custom.xml`, karakter sampah `U+200B`/`U+2060`/`U+FEFF`) bersih melalui `clean-meta` sambil mempertahankan LRM `U+200E`.
+11. [ ] **Gerbang Visual PDF Semua Halaman (`pdf_visual_layout_gate.py`):** `0` halaman kosong penuh, `0` footer/header terpotong (`E-` / separuh glif), `0` aksara Arab pecah per huruf/bertabrakan, serta tinjau peringatan halaman *widow* / heading yatim.
+12. [ ] Pratinjau PNG Halaman 1 memastikan judul, afiliasi, dan kotak abstrak bilingual muat rapi tanpa terpotong janggal.
+13. [ ] Peta halaman per bab Word COM (`SecPage[...]`) sesuai syarat proporsi jurnal (dan Kesimpulan `0` sitasi/rujukan bentuk apa pun).
+14. [ ] Alamat surel korespondensi dan nama penulis sudah diverifikasi huruf demi huruf tanpa typo.
 
 ---
 

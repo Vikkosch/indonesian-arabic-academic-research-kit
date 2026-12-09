@@ -311,6 +311,8 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None, allowed_dom
         inst_warn_ris = []
         missing_year_ris = []
         edition_too_long_ris = []
+        titlecase_conj_ris = []
+        arabic_title_ris = []
 
         for e in ris_entries:
             eid = e.get("ID", f"line {e.get('_line')}")
@@ -319,6 +321,12 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None, allowed_dom
                 missing_year_ris.append(eid)
             if e.get("ET") and len(e["ET"]) > MENDELEY_MAX_EDITION_LEN:
                 edition_too_long_ris.append((eid, len(e["ET"]), e["ET"]))
+            for fld in ("TI", "T1", "T2", "JO"):
+                fv = e.get(fld, "")
+                if fv and re.search(r"(?<=[a-z,]\s)\b(?:Dan|Dengan|Di|Pada|Dari|Untuk|Dalam|Yang|Atau)\b(?=\s+[A-Z])", fv):
+                    titlecase_conj_ris.append((eid, fld, fv[:70]))
+                if fv and re.search(r"[\u0600-\u06FF]", fv):
+                    arabic_title_ris.append((eid, fld, fv[:70]))
             if e.get("UR") and ty not in ("ELEC", "GEN"):
                 ur_pollutions.append((eid, ty, e["UR"]))
             if not e.get("L1"):
@@ -380,6 +388,8 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None, allowed_dom
         print(f"    - Lembaga tanpa koma di RIS  : {len(inst_warn_ris)} -> {inst_warn_ris}")
         print(f"    - Tahun (PY) kosong          : {len(missing_year_ris)} -> {missing_year_ris}")
         print(f"    - ET > {MENDELEY_MAX_EDITION_LEN} char (bug Mendeley): {len(edition_too_long_ris)} -> {edition_too_long_ris}")
+        print(f"    - Konjungsi kapital TitleCase: {len(titlecase_conj_ris)} -> {titlecase_conj_ris[:5]}")
+        print(f"    - Aksara Arab di judul/jurnal: {len(arabic_title_ris)} (cek shaping RTL/non-italic) -> {arabic_title_ris[:5]}")
         print(f"    - Selisih SP-EP vs jml PDF   : {len(page_mismatches)} -> {page_mismatches}")
         print(f"    - Audit DOI Front-Matter     : {len(doi_checks)} -> {doi_checks}")
 
@@ -391,12 +401,20 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None, allowed_dom
         inst_warn_bib = []
         mononym_warn = []
         edition_too_long_bib = []
+        titlecase_conj_bib = []
+        arabic_title_bib = []
 
         for e in bib_entries:
             ekey = e["_key"]
             etype = e["_type"]
             if "edition" in e and len(e["edition"]) > MENDELEY_MAX_EDITION_LEN:
                 edition_too_long_bib.append((ekey, len(e["edition"]), e["edition"]))
+            for fld in ("title", "journal", "booktitle"):
+                fv = e.get(fld, "")
+                if fv and re.search(r"(?<=[a-z,]\s)\b(?:Dan|Dengan|Di|Pada|Dari|Untuk|Dalam|Yang|Atau)\b(?=\s+[A-Z])", fv):
+                    titlecase_conj_bib.append((ekey, fld, fv[:70]))
+                if fv and re.search(r"[\u0600-\u06FF]", fv):
+                    arabic_title_bib.append((ekey, fld, fv[:70]))
             if "url" in e and etype not in ("misc", "online"):
                 url_pollutions.append((ekey, etype, e["url"]))
             fval = e.get("file", "")
@@ -428,6 +446,8 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None, allowed_dom
         print(f"    - Lembaga tanpa {{{{...}}}}       : {len(inst_warn_bib)} -> {inst_warn_bib}")
         print(f"    - Dugaan mononim terduplikasi : {len(mononym_warn)} -> {mononym_warn}")
         print(f"    - edition > {MENDELEY_MAX_EDITION_LEN} char (Mendeley): {len(edition_too_long_bib)} -> {edition_too_long_bib}")
+        print(f"    - Konjungsi kapital TitleCase : {len(titlecase_conj_bib)} -> {titlecase_conj_bib[:5]}")
+        print(f"    - Aksara Arab di judul/jurnal : {len(arabic_title_bib)} (cek shaping RTL/non-italic di Word) -> {arabic_title_bib[:5]}")
 
     if ris_path and bib_path:
         ris_ids = {e.get("ID") for e in ris_entries if e.get("ID")}
