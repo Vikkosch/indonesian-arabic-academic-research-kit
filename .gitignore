@@ -14,3 +14,7 @@ Thumbs.db
 *.tmp
 *.bak
 scratch/
+
+# Bahan belajar lokal (ATM: amati, tiru, modifikasi), tidak untuk repo publik
+.temp/
+.outer-references/

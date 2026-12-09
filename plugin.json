@@ -1,9 +1,9 @@
 {
   "name": "indonesian-arabic-academic-research-kit",
   "displayName": "Indonesian-Arabic Academic Research & Manuscript Kit",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "license": "MIT",
-  "description": "Bundel skills, agents, dan rules untuk riset ilmiah Bahasa Indonesia-Arab: penulisan terstruktur EYD V, pencarian referensi open-access, audit filologi Arab, Mendeley Cite v3 .docx, audit RIS/BibTeX, dan sanitasi metadata.",
+  "description": "Bundel 7 skills, 6 agents, rules, contoh house-style, dan skrip audit deterministik untuk riset & publikasi artikel ilmiah Indonesia-Arab 3.000-8.000 kata: kendali jatah kata, prosa alami EYD V, preservation validator, filologi Arab, Mendeley Cite v3, RIS/BibTeX, pencarian open-access, verifikasi live jurnal OJS/SINTA, serta adaptasi template & pra-submisi OJS.",
   "repository": "https://github.com/Vikkosch/indonesian-arabic-academic-research-kit",
   "keywords": [
     "ai-skills",
@@ -22,14 +22,19 @@
     "open-access",
     "fact-checking",
     "eyd-v",
-    "apa7"
+    "apa7",
+    "sinta",
+    "ojs",
+    "journal-template"
   ],
   "suggestedPrompts": [
-    "Baca dan pahami seluruh referensi, korpus teks, dan berkas data di ruang kerja saya, lalu petakan konsep dan celahnya",
-    "Berikan saran struktur artikel ilmiah (kualitatif, kuantitatif, atau campuran) sesuai topik dan data saya",
-    "Susun draf artikel ilmiah secara penuh atau bagian per bagian berdasarkan referensi terverifikasi dengan prosa EYD V alami",
-    "Carikan referensi open-access gratis (PDF/HTML/EPUB/DOCX/TXT, maks. 5-10 tahun, prioritas Indonesia/Inggris/Arab) beserta abstrak asli dan tautannya",
-    "Audit naskah, tata bahasa Arab, daftar pustaka, sitasi Mendeley Cite v3, dan bersihkan metadata luar berkas .docx saya",
-    "Verifikasi kritik atau review dari satu maupun beberapa penelaah/AI terhadap buku teori PDF, kitab tata bahasa Arab, dan XML naskah"
+    "Baca penuh seluruh referensi PDF/DOCX dan korpus di ruang kerja saya (pakai OCR bila pindaian), saring artikel cacat, lalu susun kerangka rancangan tanpa langsung menulis prosa jadi",
+    "Susun peta argumen, alokasi jatah 3.000-8.000 kata, dan tulis artikel ilmiah bagian per bagian dengan prosa EYD V alami sambil menjaga Continuity Ledger",
+    "Audit naskah .docx saya secara read-only: jatah kata per bab, metrik prosa Indonesia, konsistensi lintas bab, pelestarian makna & Mendeley SDT, filologi Arab, serta metadata luar",
+    "Carikan referensi open-access gratis (maks. 5-10 tahun, prioritas Indonesia/Inggris/Arab) beserta abstrak asli terverifikasi dan validasi DOI Crossref",
+    "Audit folder referensi, .ris, dan .bib saya (cek edition <=20 karakter Mendeley, keseimbangan kurung BibTeX, dedup SHA-256, subset tersitir, atau paket <=20 berkas AI)",
+    "Carikan dan verifikasi live jurnal target SINTA 4-6 / OJS sesuai anggaran APC dan ruang lingkup artikel saya lengkap dengan tautan profil resmi SINTA",
+    "Adaptasikan naskah .docx saya ke template resmi jurnal target berdasarkan audit 2-3 PDF edisi terbaru, lindungi Mendeley webextensions, jalankan strict font gate, dan audit form OJS pra-submit",
+    "Verifikasi kritik dari satu atau banyak penelaah/AI terhadap buku teori PDF, kitab tata bahasa Arab, dan XML naskah, lalu siapkan matriks resolusi & surat tanggapan reviewer"
   ]
 }

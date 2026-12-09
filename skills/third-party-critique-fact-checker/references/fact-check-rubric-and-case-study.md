@@ -59,6 +59,17 @@ Seluruh contoh di bawah ini merupakan **pola jebakan faktual anonim** (tanpa men
 
 ---
 
-## 4. Pedoman Privasi Saat Menyusun Laporan Verifikasi
+## 4. Template Surat Tanggapan Reviewer (*Rebuttal Letter* — Anti-*Wrong-Reader Recap*)
+
+Saat membalas mitra bestari jurnal atau penguji, hindari paragraf pengantar kronologis panjang yang mengulang isi artikel. Langsung sajikan matriks tanggapan padat dan sopan berbasis bukti fisik:
+
+| No. | Poin Penelaah (Ringkas) | Putusan & Tanggapan Berbasis Bukti Fisik | Lokasi Perubahan di Naskah |
+| :--- | :--- | :--- | :--- |
+| 1 | `[Komentar valid tentang kejelasan metode/data]` | **Diterima & Diperbaiki:** Menambahkan rincian kriteria batas kategori dan verifikasi data pendukung. | Bab B, Paragraf 3; Bab C.2, Tabel 1 |
+| 2 | `[Komentar keliru tentang atribusi bab buku teori / kaidah gramatika]` | **Dijelaskan dengan Bukti Primer:** Terima kasih atas ketelitian penelaah. Pada buku primer (Bab X, hlm. Y), konsep tersebut memang dibahas secara eksplisit dengan pengakuan adopsi dari tokoh asal; kami menambahkan satu frasa klarifikasi atribusi agar lebih transparan bagi pembaca. | Bab C.1, Paragraf 2 |
+
+---
+
+## 5. Pedoman Privasi Saat Menyusun Laporan Verifikasi
 * Saat menyimpan catatan audit ke dokumentasi bersama atau plugin, **anonimkan** nama penulis, NIM, surel, jalur direktori komputer lokal pribadi, dan nama berkas pribadi.
 * Di dalam sesi kerja aktif bersama pengguna sendiri, laporkan lokasi paragraf dan bukti halaman secara presisi pada berkas kerja yang sedang ditangani tanpa mempublikasikan informasi sensitif ke luar ruang kerja.

@@ -21,7 +21,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "ArabicAcademicResearchKit/1.1 (Open-Access Metadata Helper; mailto:research@example.org)"
+USER_AGENT = "IndonesianArabicAcademicResearchKit/2.0 (Open-Access Metadata Helper; mailto:research@example.org)"
 
 
 def reconstruct_openalex_abstract(inv_idx):
@@ -204,8 +204,38 @@ def fetch_html_metadata(url):
     print(f"Tautan PDF   : {pdfs if pdfs else '(tidak ditemukan di citation_pdf_url)'}")
 
 
+def verify_doi_crossref(doi_str):
+    """Memverifikasi DOI langsung terhadap Crossref REST API untuk menangkap DOI salah cetak/404."""
+    clean_doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", (doi_str or "").strip(), flags=re.I)
+    url = "https://api.crossref.org/works/" + urllib.parse.quote(clean_doi, safe="")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            msg = json.loads(resp.read().decode("utf-8", errors="replace")).get("message", {})
+    except urllib.error.HTTPError as he:
+        print(f"DOI TIDAK VALID / HTTP {he.code}: {clean_doi}", file=sys.stderr)
+        sys.exit(1)
+    except urllib.error.URLError as exc:
+        print(f"ERROR koneksi Crossref: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    title = (msg.get("title") or [""])[0]
+    journal = (msg.get("container-title") or [""])[0]
+    authors = [
+        f"{a.get('family', '')}, {a.get('given', '')}".strip(", ")
+        for a in msg.get("author", [])
+    ]
+    issued = ((msg.get("issued") or {}).get("date-parts") or [[""]])[0][0]
+    print("=== VERIFIKASI DOI CROSSREF ===")
+    print(f"DOI       : {clean_doi}")
+    print(f"Judul     : {title}")
+    print(f"Penulis   : {'; '.join(authors) if authors else '(tidak tercantum)'}")
+    print(f"Jurnal    : {journal} | Tahun={issued} | Vol={msg.get('volume', '')} | No={msg.get('issue', '')} | Hal={msg.get('page', '')}")
+    print(f"ISSN      : {msg.get('ISSN', [])} | URL={msg.get('URL', '')}")
+
+
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Pencari & pembaca metadata referensi Open-Access gratis")
+    ap = argparse.ArgumentParser(description="Pencari & pembaca metadata referensi Open-Access gratis (v2.0)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     ps = sub.add_parser("search", help="Cari artikel Open-Access di OpenAlex")
@@ -218,8 +248,13 @@ if __name__ == "__main__":
     pf = sub.add_parser("fetch-meta", help="Baca meta-tag judul, penulis, abstrak, dan tautan PDF dari laman HTML terbuka")
     pf.add_argument("url", help="URL laman artikel terbuka (OJS/DOAJ/repositori)")
 
+    pd = sub.add_parser("verify-doi", help="Verifikasi DOI resmi langsung ke Crossref REST API")
+    pd.add_argument("doi", help="Nilai DOI (mis. 10.59689/incare.v6i5.1318)")
+
     args = ap.parse_args()
     if args.cmd == "search":
         search_openalex(args.query, lang=args.lang, max_age=args.max_age, limit=args.limit, base_year=args.base_year)
     elif args.cmd == "fetch-meta":
         fetch_html_metadata(args.url)
+    elif args.cmd == "verify-doi":
+        verify_doi_crossref(args.doi)

@@ -50,4 +50,6 @@ curl -LH "Accept: application/vnd.citationstyles.csl+json" https://doi.org/10.59
    * Alat ekstraksi bibliografi berbasis *machine learning* untuk mengonversi daftar pustaka teks polos (dari PDF lama atau makalah) menjadi `.bib` / `.ris` terstruktur secara massal sebelum diaudit ulang.
 5. **Mendeley Reference Manager (Catatan Batasan Impor):**
    * Impor via `.bib` ke Mendeley kadang lebih ketat terhadap kurung ganda `{{...}}` dibanding `.ris` yang sering memecah nama lembaga menjadi *first/last name*.
+   * **Batas `edition <= 20` karakter:** Entri dengan nilai `edition`/`ET` lebih dari 20 karakter ditolak diam-diam saat impor; ringkas ke `<= 20` karakter dan taruh rincian cetakan pada `note`/`N1`.
    * Jalur file lokal `L1` (`.ris`) / `file` (`.bib`) sering diabaikan oleh Mendeley versi Cloud web-importer baru (sehingga file PDF tetap perlu di-drag atau disinkronkan lewat Mendeley Desktop/Reference Manager lokal).
+6. **Windows WinRT Native OCR (`winrt_ocr_helper.ps1`):** Untuk buku metodologi atau teori pindaian gambar tanpa lapisan teks OCR di Windows, pakai utilitas OCR bawaan Windows 10/11 tanpa instalasi Tesseract eksternal.

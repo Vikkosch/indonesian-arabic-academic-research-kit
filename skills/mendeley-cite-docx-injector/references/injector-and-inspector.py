@@ -1,26 +1,36 @@
+#!/usr/bin/env python3
 """
-Utilitas Inspeksi, Ekstraksi Katalog, Perbaikan Lembaga, dan Injeksi
-Content Control Mendeley Cite v3 (<w:sdt>) pada berkas .docx.
+injector-and-inspector.py - Utilitas Inspeksi, Ekstraksi Katalog, Perbaikan Lembaga,
+Injeksi Content Control Mendeley Cite v3 (<w:sdt>), Transplantasi word/webextensions/*
+Lintas-Template, dan Pembersihan Selektif MENDELEY_BIBLIOGRAPHY pada berkas .docx (v2.0.0).
 
 Dependensi:
-  pip install python-docx
+  pip install python-docx lxml
 
 Penggunaan CLI:
   python injector-and-inspector.py inspect "dokumen.docx"
+  python injector-and-inspector.py migrate-webext "sumber_mendeley.docx" "target_template.docx" --output "hasil_terhubung.docx"
+  python injector-and-inspector.py prune-bib "dokumen.docx" --remove "Halliday" --output "dokumen_pruned.docx"
 """
 
+import argparse
 import base64
 import copy
 import json
+import os
 import random
 import re
 import sys
 import unicodedata
 import uuid
 import zipfile
+
 from lxml import etree
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+
+REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 
 
 def full_paragraph_text(paragraph):
@@ -68,10 +78,15 @@ def encode_mendeley_tag(payload_dict):
 def inspect_mendeley_sdts(docx_path):
     """
     Memeriksa seluruh tag Mendeley Cite v3, menghitung entri MENDELEY_BIBLIOGRAPHY,
-    mendeteksi author lembaga terpecah, dan mengecek bug suppress-author tanpa nama penulis.
+    mengecek keberadaan customXml & word/webextensions, mendeteksi author lembaga terpecah,
+    dan mengecek bug suppress-author tanpa nama penulis.
     """
     with zipfile.ZipFile(docx_path) as z:
+        names = z.namelist()
         xml_bytes = z.read("word/document.xml")
+
+    custom_xml = [n for n in names if n.startswith("customXml/") and n.endswith(".xml")]
+    webext = [n for n in names if n.startswith("word/webextensions/")]
 
     root = etree.fromstring(xml_bytes)
     all_sdts = root.findall(f".//{qn('w:sdt')}")
@@ -112,7 +127,6 @@ def inspect_mendeley_sdts(docx_path):
         citems = data.get("citationItems", [])
         is_suppress = (mode == "suppress-author") or any(ci.get("suppress-author") for ci in citems)
 
-        # Cek bug suppress-author: pastikan nama penulis hadir pada teks tepat sebelum <w:sdt>
         if is_suppress:
             parent = sdt.getparent()
             prev_parts = []
@@ -139,7 +153,6 @@ def inspect_mendeley_sdts(docx_path):
             authors = it.get("author", [])
             yr = str(it.get("issued", {}).get("date-parts", [[""]])[0][0])
             items[iid] = (authors, yr, it.get("title", ""), disp, mode)
-            # Deteksi indikasi nama lembaga yang terpecah menjadi given + family
             for a in authors:
                 fam = a.get("family", "")
                 giv = a.get("given", "")
@@ -152,6 +165,7 @@ def inspect_mendeley_sdts(docx_path):
         f"MENDELEY_BIBLIOGRAPHY: {has_mendeley_bib} ({len(mb_entries)} entries) | "
         f"Unique UUIDs: {len(items)} | missing_author_before_suppress: {len(missing_author_before_suppress)}"
     )
+    print(f"Office.js bindings: customXml={custom_xml} | webextensions={webext}")
     for iid, (authors, yr, title, disp, mode) in items.items():
         auth_disp = [a.get("literal") or f"{a.get('family', '')}, {a.get('given', '')}".strip(", ") for a in authors]
         print(f"  - {auth_disp} ({yr}) | uuid={iid} | mode={mode} | cite='{disp}'")
@@ -166,11 +180,7 @@ def inspect_mendeley_sdts(docx_path):
 
 
 def extract_mendeley_catalog(docx_path, institution_fixes=None):
-    """
-    Mengekstrak kamus referensi {(key, year): {'id': uuid, 'itemData': dict}}
-    dari tag MENDELEY_CITATION_v3 yang sudah ada di dokumen sumber.
-    institution_fixes: dict opsional {title_substring: 'Nama Lembaga Resmi'}
-    """
+    """Mengekstrak kamus referensi {(key, year): {'id': uuid, 'itemData': dict}} dari .docx sumber."""
     catalog = {}
     institution_fixes = institution_fixes or {}
 
@@ -189,7 +199,6 @@ def extract_mendeley_catalog(docx_path, institution_fixes=None):
             title = it.get("title", "")
             yr = str(it.get("issued", {}).get("date-parts", [[""]])[0][0])
 
-            # Terapkan perbaikan author lembaga jika cocok dengan substring judul
             fixed_inst = None
             for sub, inst_name in institution_fixes.items():
                 if sub.lower() in title.lower():
@@ -207,22 +216,8 @@ def extract_mendeley_catalog(docx_path, institution_fixes=None):
     return catalog
 
 
-def make_mendeley_sdt(
-    catalog,
-    cite_keys,
-    display_text,
-    mode="parenthetical",
-    rpr_template=None,
-):
-    """
-    Membangun elemen OxmlElement <w:sdt> yang kompatibel dengan Mendeley Cite v3.
-    Parameter:
-      - catalog      : hasil extract_mendeley_catalog()
-      - cite_keys    : list tuple [(key, year), ...] yang tersedia di catalog
-      - display_text : teks sitasi yang tampak di Word, misal '(Ullmann, 1962)'
-      - mode         : 'parenthetical' | 'composite' | 'suppress-author' | 'author-only'
-      - rpr_template : elemen <w:rPr> yang disalin dari paragraf dokumen asli
-    """
+def make_mendeley_sdt(catalog, cite_keys, display_text, mode="parenthetical", rpr_template=None):
+    """Membangun elemen OxmlElement <w:sdt> yang kompatibel dengan Mendeley Cite v3."""
     citation_items = []
     for k in cite_keys:
         if k not in catalog:
@@ -308,8 +303,137 @@ def make_mendeley_sdt(
     return sdt
 
 
+def migrate_webextensions(source_docx, target_docx, output_docx):
+    """
+    Menyalin seluruh `word/webextensions/*` (taskpanes.xml, webextension*.xml, _rels)
+    dari dokumen sumber ber-Mendeley Cite v3 ke dokumen target (hasil adaptasi template),
+    serta mendaftarkan Override di `[Content_Types].xml` dan Relationship di `_rels/.rels`.
+    """
+    if os.path.abspath(target_docx) == os.path.abspath(output_docx):
+        raise ValueError("output_docx harus berbeda dari target_docx.")
+
+    with zipfile.ZipFile(source_docx, "r") as zsrc:
+        src_names = zsrc.namelist()
+        webext_parts = {n: zsrc.read(n) for n in src_names if n.startswith("word/webextensions/")}
+        src_ct_root = etree.fromstring(zsrc.read("[Content_Types].xml"))
+        src_rels_root = etree.fromstring(zsrc.read("_rels/.rels"))
+
+    if not webext_parts:
+        print("PERINGATAN: Tidak ditemukan word/webextensions/ pada dokumen sumber.")
+
+    webext_overrides = []
+    for ov in src_ct_root.findall(f"{{{CT_NS}}}Override"):
+        pn = ov.get("PartName", "")
+        if pn.startswith("/word/webextensions/"):
+            webext_overrides.append((pn, ov.get("ContentType", "")))
+
+    webext_rels = []
+    for rel in src_rels_root.findall(f"{{{REL_NS}}}Relationship"):
+        tgt = rel.get("Target", "")
+        if "webextensions" in tgt:
+            webext_rels.append((rel.get("Type", ""), tgt))
+
+    with zipfile.ZipFile(target_docx, "r") as ztgt, zipfile.ZipFile(output_docx, "w", zipfile.ZIP_DEFLATED) as zout:
+        tgt_names = set(ztgt.namelist())
+        for item in ztgt.infolist():
+            name = item.filename
+            if name in webext_parts:
+                continue
+            data = ztgt.read(name)
+
+            if name == "[Content_Types].xml" and webext_overrides:
+                ct_root = etree.fromstring(data)
+                existing_pn = {ov.get("PartName") for ov in ct_root.findall(f"{{{CT_NS}}}Override")}
+                for pn, ctype in webext_overrides:
+                    if pn not in existing_pn:
+                        el = etree.SubElement(ct_root, f"{{{CT_NS}}}Override")
+                        el.set("PartName", pn)
+                        el.set("ContentType", ctype)
+                data = etree.tostring(ct_root, xml_declaration=True, encoding="UTF-8", standalone="yes")
+
+            elif name == "_rels/.rels" and webext_rels:
+                rels_root = etree.fromstring(data)
+                existing_tgts = {r.get("Target") for r in rels_root.findall(f"{{{REL_NS}}}Relationship")}
+                existing_ids = {r.get("Id") for r in rels_root.findall(f"{{{REL_NS}}}Relationship")}
+                next_num = 1
+                for rtype, tgt in webext_rels:
+                    if tgt not in existing_tgts:
+                        while f"rId{next_num}" in existing_ids:
+                            next_num += 1
+                        rid = f"rId{next_num}"
+                        existing_ids.add(rid)
+                        el = etree.SubElement(rels_root, f"{{{REL_NS}}}Relationship")
+                        el.set("Id", rid)
+                        el.set("Type", rtype)
+                        el.set("Target", tgt)
+                data = etree.tostring(rels_root, xml_declaration=True, encoding="UTF-8", standalone="yes")
+
+            zout.writestr(item, data)
+
+        for wname, wbytes in webext_parts.items():
+            zout.writestr(wname, wbytes)
+
+    print("=== TRANSPLANTASI MENDELEY WEBEXTENSIONS SELESAI ===")
+    print(f"  Sumber       : {source_docx}")
+    print(f"  Target       : {target_docx}")
+    print(f"  Output       : {output_docx}")
+    print(f"  Parts disalin: {sorted(webext_parts.keys())}")
+
+
+def prune_bibliography_entries(docx_path, remove_substrings, output_docx):
+    """Menghapus entri tertentu secara selektif dari dalam <w:sdt> MENDELEY_BIBLIOGRAPHY."""
+    if os.path.abspath(docx_path) == os.path.abspath(output_docx):
+        raise ValueError("output_docx harus berbeda dari docx_path.")
+
+    subs = [s.strip().lower() for s in remove_substrings if s.strip()]
+    removed = []
+
+    with zipfile.ZipFile(docx_path, "r") as zin, zipfile.ZipFile(output_docx, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "word/document.xml":
+                root = etree.fromstring(data)
+                for sdt in root.findall(f".//{qn('w:sdt')}"):
+                    tag = sdt.find(f"./{qn('w:sdtPr')}/{qn('w:tag')}")
+                    if tag is not None and tag.get(qn("w:val")) == "MENDELEY_BIBLIOGRAPHY":
+                        content = sdt.find(qn("w:sdtContent"))
+                        if content is not None:
+                            for p in list(content.findall(qn("w:p"))):
+                                txt = "".join(t.text or "" for t in p.iter(qn("w:t"))).strip()
+                                if txt and any(sub in txt.lower() for sub in subs):
+                                    removed.append(txt[:90])
+                                    content.remove(p)
+                data = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone="yes")
+            zout.writestr(item, data)
+
+    print("=== PEMBERSIHAN SELEKTIF MENDELEY_BIBLIOGRAPHY ===")
+    print(f"  Output  : {output_docx}")
+    print(f"  Dihapus : {len(removed)} entri")
+    for r in removed:
+        print(f"    - {r}...")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) >= 3 and sys.argv[1] == "inspect":
-        inspect_mendeley_sdts(sys.argv[2])
-    else:
-        print("Penggunaan: python injector-and-inspector.py inspect <path_docx>")
+    ap = argparse.ArgumentParser(description="Inspektor, Injektor, & Transplantasi Mendeley Cite v3 (.docx)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    pi = sub.add_parser("inspect", help="Inspeksi <w:sdt>, UUID, MENDELEY_BIBLIOGRAPHY, & webextensions")
+    pi.add_argument("docx_path")
+
+    pm = sub.add_parser("migrate-webext", help="Salin word/webextensions/* dari sumber Mendeley ke target template")
+    pm.add_argument("source_docx")
+    pm.add_argument("target_docx")
+    pm.add_argument("--output", required=True)
+
+    pp = sub.add_parser("prune-bib", help="Hapus entri tak terpakai secara selektif dari MENDELEY_BIBLIOGRAPHY")
+    pp.add_argument("docx_path")
+    pp.add_argument("--remove", required=True, help="Substring penanda entri yang dihapus, dipisah koma")
+    pp.add_argument("--output", required=True)
+
+    args = ap.parse_args()
+    if args.cmd == "inspect":
+        inspect_mendeley_sdts(args.docx_path)
+    elif args.cmd == "migrate-webext":
+        migrate_webextensions(args.source_docx, args.target_docx, args.output)
+    elif args.cmd == "prune-bib":
+        prune_bibliography_entries(args.docx_path, args.remove.split(","), args.output)

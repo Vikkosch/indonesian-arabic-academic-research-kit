@@ -59,9 +59,13 @@ Setiap sumber yang disarankan **WAJIB** lolos seluruh 5 gerbang kriteria berikut
 
      # Ambil metadata & abstrak/tautan PDF asli dari laman jurnal OJS/HTML terbuka
      python references/oa_reference_fetcher.py fetch-meta "https://jurnal.contoh.ac.id/article/view/123"
+
+     # Verifikasi DOI resmi langsung ke Crossref REST API (menangkap DOI salah cetak / HTTP 404)
+     python references/oa_reference_fetcher.py verify-doi "10.59689/incare.v6i5.1318"
      ```
-3. **Verifikasi Ketersediaan Unduh & Saring Relevansi:**
-   * Pastikan setiap kandidat benar-benar *open-access* (`PDF`/`HTML`/`EPUB`/`DOCX`/`TXT`), berada dalam batas 5 tahun (atau fallback maks. 10 tahun), dan lolos penilaian relevansi 5 dimensi. Buang sumber yang judulnya mirip tetapi bidang/fenomenanya melenceng.
+3. **Verifikasi Ketersediaan Unduh, Teks Penuh Anti-*Ghost Corpus*, & Saring Relevansi:**
+   * Pastikan setiap kandidat benar-benar *open-access* (`PDF`/`HTML`/`EPUB`/`DOCX`/`TXT`), berada dalam batas 5 tahun (atau fallback maks. 10 tahun), dan lolos penilaian relevansi 5 dimensi.
+   * **Saringan Kualitas Teks Penuh (*Anti-Ghost Corpus*):** Sebelum memasukkan artikel hasil unduhan ke kerangka inti/*research gap*, periksa teks penuh PDF-nya (jangan hanya abstrak!) untuk menyaring artikel cacat seperti *ghost corpus* (`0` data/teks objek nyata di dalam badan artikel), korpus tercemar sumber lain, sitasi bidang acak nyasar, atau berkas resume kuliah pihak ketiga. Buang sumber yang bermasalah dan catat alasannya secara transparan.
 4. **Sajikan Kartu Rekomendasi Lengkap:**
    Setiap referensi yang disarankan **WAJIB** memuat 6 komponen lengkap (lihat format baku pada [oa-search-protocol-and-template.md](references/oa-search-protocol-and-template.md)):
    1. **Judul Asli (*Verbatim*)**

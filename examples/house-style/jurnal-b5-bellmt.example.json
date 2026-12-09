@@ -1,0 +1,52 @@
+{
+  "name": "jurnal-b5-bellmt-example",
+  "description": "Contoh generik profil template jurnal non-A4 (JIS B5, font Latin Bell MT tanpa glif Arab, fallback Arab Times New Roman, abstrak bilingual 100-150 kata, gerbang ukuran font ketat).",
+  "register": {
+    "language": "id",
+    "tone": "akademik-jurnal-padat",
+    "perspective": "orang-ketiga-fenomena",
+    "theoryDiscipline": "satu-teori-utama-pendukung-non-dominan",
+    "notes": [
+      "Selalu cocokkan template .docx terhadap 2-3 PDF artikel terbitan terbaru jurnal target untuk memastikan gaya sitasi dan format afiliasi aktual.",
+      "Gunakan font fallback (Times New Roman) pada ukuran pt identik khusus untuk aksara Arab dan diakritik Latin lanjutan yang tidak tersedia pada Bell MT."
+    ]
+  },
+  "mechanics": {
+    "paperSizeCm": [18.2, 25.7],
+    "marginsCm": [2.0, 2.0, 2.0, 2.0],
+    "fontLatin": "Bell MT",
+    "fontSizeBodyPt": 12,
+    "fontArabic": "Times New Roman",
+    "fontSizeArabicPt": 12,
+    "citationStyle": "APA-7",
+    "citationPageNumbers": "forbid-for-theory",
+    "transliteration": "plain-ascii-apostrophe",
+    "dataMode": "pure-narrative",
+    "emDash": "never",
+    "enDashInProse": "range-only",
+    "guillemets": "never",
+    "boldInProse": "never",
+    "pronounSaya": "never",
+    "forbidBila": true,
+    "forbidEtAlInNonCitationProse": true,
+    "wordRange": [3000, 6500],
+    "abstractWords": [100, 150],
+    "titleMaxWords": 12,
+    "conclusionMaxParagraphs": 2,
+    "affiliationFormat": "Institusi, Kota",
+    "fontContract": {
+      "title": { "font": "Bell MT", "sizePt": 14, "bold": true },
+      "author": { "font": "Bell MT", "sizePt": 12, "bold": true },
+      "affiliation": { "font": "Bell MT", "sizePt": 11, "bold": false },
+      "abstract_table": { "font": "Bell MT", "sizePt": 11 },
+      "heading1": { "font": "Bell MT", "sizePt": 12, "bold": true },
+      "heading2": { "font": "Bell MT", "sizePt": 12, "bold": true, "italic": false },
+      "heading3": { "font": "Bell MT", "sizePt": 12, "bold": true, "italic": true },
+      "body_latin": { "font": "Bell MT", "sizePt": 12 },
+      "body_arabic": { "font": "Times New Roman", "sizePt": 12 },
+      "translation_block": { "font": "Bell MT", "sizePt": 12 },
+      "data_table": { "font": "Bell MT", "sizePt": 10, "arabicFont": "Times New Roman", "arabicSizePt": 10 },
+      "bibliography": { "font": "Bell MT", "sizePt": 12, "arabicFont": "Times New Roman" }
+    }
+  }
+}

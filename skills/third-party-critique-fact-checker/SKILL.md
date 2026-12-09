@@ -58,7 +58,8 @@ Petakan setiap poin (beserta label sumbernya) ke dalam putusan tegas dengan bukt
 ### Langkah 5: Rencana Perbaikan Bertahap (*Pause & Discuss First*)
 Susun rencana perbaikan berprioritas (`Tahap 1` Validitas Ilmiah & Data -> `Tahap 2` Struktur, Prosa Alami, & Typo -> `Tahap 3` Daftar Pustaka, Mendeley, & Sanitasi Metadata) lalu tunggu persetujuan pengguna.
 
-### Langkah 6: Eksekusi Pasca-Persetujuan & Audit Ulang
-Lakukan penyuntingan setelah disetujui, simpan ke versi baru agar berkas asli aman, dan jalankan seluruh gerbang validasi ulang hingga `0` galat.
+### Langkah 6: Eksekusi Pasca-Persetujuan, Surat Tanggapan Reviewer (*Rebuttal Letter*), & Audit Ulang
+1. Lakukan penyuntingan setelah disetujui, simpan ke versi baru agar berkas asli aman, dan jalankan seluruh gerbang validasi ulang (`audit`, `preserve`, `prose`) hingga `0` galat.
+2. **Penyusunan Surat Tanggapan Reviewer (*Rebuttal Letter*) — Anti-*Wrong-Reader Recap*:** Jika pengguna perlu membalas reviewer jurnal atau pembimbing, susun tabel tanggapan yang **langsung menjawab setiap poin** (`Komentar Reviewer` -> `Tindakan / Sanggahan Berbasis Bukti Fisik` -> `Lokasi Revisi [Bab/Paragraf/Halaman]`) tanpa mengulang kronologi panjang latar belakang yang sudah diketahui reviewer.
 
-Lihat rubrik lengkap, template matriks konsolidasi multi-sumber, serta ilustrasi kasus anonim yang menjaga privasi pada [fact-check-rubric-and-case-study.md](references/fact-check-rubric-and-case-study.md).
+Lihat rubrik lengkap, template matriks konsolidasi multi-sumber, template *Rebuttal Letter*, serta ilustrasi kasus anonim yang menjaga privasi pada [fact-check-rubric-and-case-study.md](references/fact-check-rubric-and-case-study.md).

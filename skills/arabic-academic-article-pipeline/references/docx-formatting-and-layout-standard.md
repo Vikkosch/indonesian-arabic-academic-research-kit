@@ -43,8 +43,8 @@ Dokumen ini menjadi rujukan baku pembuatan berkas Microsoft Word (`.docx`) untuk
 | **Label `ABSTRAK`** | Times New Roman | `11–12 pt` | **Bold**, Kapital, Tengah | `#000000` |
 | **Isi Abstrak & Kata Kunci** | Times New Roman | `11 pt` | Tegak (*Justify*), 1 paragraf | `#000000` |
 | **Heading 1 (Bab: `A. PENDAHULUAN`)** | Times New Roman | `12 pt` | **Bold**, Kapital, Kiri | `#000000` |
-| **Heading 2 (Subbab: `1. ...`)** | Times New Roman | `12 pt` | **Bold**, *Title Case*, Kiri | `#000000` |
-| **Heading 3 (Anak Subbab: `a. ...`)** | Times New Roman | `12 pt` | **Bold** (atau *Bold Italic* sesuai APA 7), Kiri | `#000000` |
+| **Heading 2 (Subbab: `1. ...`)** | Times New Roman | `12 pt` | **Bold**, *Title Case*, Kiri (tegak) | `#000000` |
+| **Heading 3 (Anak Subbab: `a. ...` atau tanpa nomor)** | Times New Roman | `12 pt` | **Bold Italic** (pembeda visual tegas dari Heading 2), Kiri | `#000000` |
 | **Paragraf Tubuh Narasi** | Times New Roman | `12 pt` | Tegak (*Justify*) | `#000000` |
 | **Kutipan Blok Arab (Syair/Nas)** | Times New Roman (`13–14 pt`) atau Traditional Arabic (`16–18 pt`) / Amiri (`13–14 pt`) | `13–14 pt` (TNR/Amiri) / `16–18 pt` (Trad. Arabic) | Tegak, **RTL (`<w:bidi/>`)**, Tengah (syair) atau Kanan (prosa Arab) | `#000000` |
 | **Label & Teks Terjemahan** | Times New Roman | `12 pt` | `Terjemahan:` tegak biasa (tanpa miring) | `#000000` |
@@ -131,6 +131,11 @@ Kesalahan paling umum pada `.docx` yang dihasilkan skrip Python adalah teks Arab
        rPr.append(OxmlElement("w:rtl"))
        return r
    ```
+3. **Pemisahan Koma LTR di Dalam Deretan Kata Arab Inline:** Apabila satu paragraf Indonesia memuat beberapa frasa/kata Arab yang dipisahkan koma Latin (`, `), **jangan** memasukkan `, ` ke dalam run `<w:rtl/>` karena urutan daftar akan terbalik saat patah baris di Microsoft Word. Pisahkan setiap kata Arab ke run `<w:rtl/>` sendiri dan taruh `, ` pada run LTR biasa (lihat `split_ltr_comma_inside_arabic_runs` di `ooxml_template_merger.py`).
+4. **Fallback Glif Font Non-Arab & Keseragaman *Paragraph Mark* (`<w:pPr><w:rPr>`):**
+   * Apabila template jurnal memakai font Latin yang tidak memiliki glif aksara Arab maupun diakritik Latin lanjutan (mis. `Bell MT`), alihkan **hanya** run berkarakter Arab (`[\u0600-\u06FF]`) atau diakritik lanjutan (`[\u0100-\u024F\u1E00-\u1EFF]`) ke font fallback yang jelas (`Times New Roman` atau `Sakkal Majalla` sesuai artikel terbitan terbaru jurnal) dengan ukuran `w:sz` dan `w:szCs` yang identik.
+   * Seragamkan selalu `<w:pPr><w:rPr>` (*paragraph mark*) agar kursor di akhir paragraf Word tidak melompat ke ukuran/jenis font bawaan template yang berbeda.
+5. **Pola Aman Simpan Windows (`PermissionError` Fallback):** Saat membangun `.docx` lewat Python di Windows, berkas target kerap terkunci jika masih terbuka di Microsoft Word. Selalu bungkus `doc.save(out)` dalam blok `try/except PermissionError` menuju nama cadangan (`_v2.docx`) agar proses rakit tidak gagal dan tidak merusak berkas yang terbuka.
 
 ---
 

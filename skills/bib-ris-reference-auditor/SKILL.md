@@ -47,6 +47,12 @@ Skill ini membakukan prosedur identifikasi metadata bibliografi dari berkas fisi
    * Pengecualian sah hanya untuk sumber primer berbasis web non-jurnal (misal arsip puisi web seperti Al-Diwan) memakai `TY  - ELEC` (RIS) / `@misc` (BibTeX).
 8. **Kesesuaian Cakupan Jilid Fisik (Untuk Karya Klasik / Multi-Jilid):**  
    Jika pindaian fisik lokal hanya memuat jilid tertentu (misalnya *Tāj al-'Arūs* Jilid 7 atau *Lisān al-'Arab* Jilid 1–2), catat nomor jilid (`VL`/`volume`) dan jelaskan cakupan babnya secara jujur di tag `N1` (RIS) / `note` (BibTeX) agar peneliti tidak mengutip entri kata dari jilid yang tidak dimiliki.
+9. **Batas `edition <= 20` Karakter Mendeley & Keseimbangan Kurung Kurawal BibTeX:**
+   * **Mendeley Reference Manager menolak diam-diam entri dengan panjang kolom `edition` (`ET` di RIS / `edition` di BibTeX) lebih dari 20 karakter** (misalnya `"Edisi yang Diperbarui, Cet. 16"` = 30 karakter gagal masuk; ringkas menjadi `"Ed. Diperbarui"` <= 20 karakter dan pindahkan rincian cetakan ke `note`/`N1`).
+   * Selalu jalankan *strict brace-balance parser* di `bib_ris_auditor.py` untuk menangkap kesalahan kurung kurawal tutup di dalam transliterasi ASCII (mis. `Tad}a>dd`) yang memotong field `title` dan merusak field `file = {...}` di bawahnya.
+10. **Deduplikasi (`No Duplicates Except Different File Extension Types`), Subset Tersitir, & Paket <= 20 Berkas AI:**
+    * Bersihkan duplikat biner (SHA-256) maupun duplikat ekstensi sejenis (`dedup`), pilih kualitas OCR/resolusi tertinggi, dan pertahankan pengecualian sah hanya bila format ekstensinya berbeda (mis. `.pdf` cetak + `.txt` korpus pencarian cepat).
+    * Gunakan `subset` untuk mengekspor tepat N entri yang disitir di artikel (agar koleksi Mendeley tidak tercemar berkas yang gugur kurasi), serta gunakan [ai_context_bundler.py](references/ai_context_bundler.py) bila jumlah berkas melebihi kuota unggah 20 file asisten AI.
 
 ---
 
@@ -85,9 +91,13 @@ Pastikan setiap entri di `.ris` memiliki kembaran persis di `.bib` dengan tipe y
 ### Tahap 5: Audit Otomatis Menyeluruh & Audit Cloud Mendeley (`MENDELEY_BIBLIOGRAPHY`) vs. PDF Lokal
 Jalankan [bib_ris_auditor.py](references/bib_ris_auditor.py) untuk memastikan 0 galat pada lima gerbang:
 ```bash
-python references/bib_ris_auditor.py audit "path/to/references" --ris "path/to/import.ris" --bib "path/to/import.bib" --docx "path/to/manuscript.docx"
+python references/bib_ris_auditor.py audit "path/to/references" --ris "path/to/import.ris" --bib "path/to/import.bib" --docx "path/to/manuscript.docx" --allowed-domains "doi.org"
+python references/bib_ris_auditor.py dedup "path/to/references"
+python references/bib_ris_auditor.py check-doi --ris "path/to/import.ris"
+python references/bib_ris_auditor.py subset --ris "master.ris" --bib "master.bib" --keys "Key1,Key2" --out-prefix "cited_only"
+python references/ai_context_bundler.py plan "path/to/references" --max-slots 16 --max-mb 22
 ```
-1. Pastikan seluruh cek berikut bernilai nol: `missing_files=0`, `url_pollution=0`, `institution_brace_warnings=0`, `ris_bib_mismatch=0`, dan (jika opsi `--docx` diberikan) `uncited_in_docx=0`, `docx_url_pollution=0`, serta `docx_diacritics=0` (pada profil default Non-Diakritik).
+1. Pastikan seluruh cek berikut bernilai nol: `missing_files=0`, `url_pollution=0`, `bib_syntax_errors=0`, `edition_too_long=0`, `backup_residuals=0`, `institution_brace_warnings=0`, `ris_bib_mismatch=0`, dan (jika opsi `--docx` diberikan) `uncited_in_docx=0`, `docx_url_pollution=0`, serta `docx_diacritics=0` (pada profil default Non-Diakritik).
 2. **Audit Sinkronisasi `MENDELEY_BIBLIOGRAPHY` (Cloud) vs. PDF/RIS Lokal:**  
    Skrip `bib_ris_auditor.py --docx` otomatis mendeteksi apakah Daftar Pustaka naskah tersimpan di dalam body-level `<w:sdt>` (`MENDELEY_BIBLIOGRAPHY`) atau paragraf manual. Jangan berasumsi Daftar Pustaka hasil *Insert Bibliography* Mendeley Cite sudah akurat 100%: metadata cloud Mendeley kerap menarik volume/isu/halaman usang, menyelipkan URL `archive.org`/Mandumah/ASJP/OJS kampus, atau memunculkan entri duplikat tak terpakai (`2023a`/`2023b`). Audit setiap entri terhadap bukti PDF fisik lokal!
 

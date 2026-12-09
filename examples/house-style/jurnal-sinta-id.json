@@ -1,0 +1,37 @@
+{
+  "name": "jurnal-sinta-id",
+  "description": "Profil bawaan artikel jurnal ilmiah SINTA berbahasa Indonesia (A4, APA 7, Non-Diakritik + koma atas, prosa EYD V alami).",
+  "register": {
+    "language": "id",
+    "tone": "akademik-formal-mengalir",
+    "perspective": "orang-ketiga-fenomena",
+    "theoryDiscipline": "satu-teori-utama-pendukung-non-dominan",
+    "notes": [
+      "Hindari pertanyaan retoris di paragraf pembuka Pendahuluan.",
+      "Subbab Pembahasan wajib diawali ringkasan temuan analisis sebelum dialog pustaka.",
+      "Gunakan glosa istilah teknis ringkas hanya pada penyebutan pertama."
+    ]
+  },
+  "mechanics": {
+    "paperSizeCm": [21.0, 29.7],
+    "marginsCm": [2.54, 2.54, 2.54, 2.54],
+    "fontLatin": "Times New Roman",
+    "fontSizeBodyPt": 12,
+    "fontArabic": "Times New Roman",
+    "fontSizeArabicPt": 12,
+    "citationStyle": "APA-7",
+    "citationPageNumbers": "optional",
+    "transliteration": "plain-ascii-apostrophe",
+    "dataMode": "pure-narrative",
+    "emDash": "never",
+    "enDashInProse": "range-only",
+    "guillemets": "never",
+    "boldInProse": "never",
+    "pronounSaya": "never",
+    "forbidBila": true,
+    "forbidEtAlInNonCitationProse": true,
+    "wordRange": [3000, 8000],
+    "abstractWords": [190, 250],
+    "conclusionMaxParagraphs": 3
+  }
+}

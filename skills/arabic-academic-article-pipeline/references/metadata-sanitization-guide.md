@@ -15,6 +15,7 @@ Saat naskah `.docx` dibuat, dikonversi, atau diolah melalui skrip Python (`pytho
 | **`docProps/custom.xml`** | Properti kustom dari converter/add-in pihak ketiga (`Generator`, `PandocVersion`, dsb.) | **AMAN DIHAPUS** *(cek dulu isinya via `check-meta`; jangan hapus bila merupakan properti wajib template jurnal tertentu)* |
 | **`word/comments.xml`** (& relasinya) | Komentar draf/reviewer/skrip yang lupa dihapus sebelum kirim | **DISARANKAN DIHAPUS** sebelum submisi jurnal (atau tinjau terlebih dahulu via `check-meta`) |
 | **Karakter Tak Kasatmata di `word/document.xml`** | *Zero-Width Space* (`U+200B`), *Word Joiner* (`U+2060`), *BOM* di tengah teks (`U+FEFF`), *Soft Hyphen* (`U+00AD`) | **AMAN DIBERSIHKAN** pada teks Latin/Indonesia; **HATI-HATI** dengan `U+200C` (ZWNJ) & `U+200D` (ZWJ) yang kadang dipakai sah pada penulisan huruf Arab/Persia |
+| **Artefak URL & Markup AI di Teks/Tautan** | Parameter pelacak `utm_source=chatgpt.com`, `referrer=grok.com`, kebocoran tag sitasi chatbot (`citeturn...`, `:contentReference`), placeholder `[isi di sini]` | **WAJIB DIBERSIHKAN** sebelum submisi jurnal (dideteksi otomatis oleh `docx_prose_metrics.py` & `audit`) |
 | **Metadata `.pdf` (`Info` & `XMP`)** | `Producer: ReportLab / PyMuPDF / LibreOffice`, `Creator: python-docx`, riwayat `XMP` | **AMAN DIBERSIHKAN** via `pymupdf` (`doc.set_metadata({...})` + `doc.del_xml_metadata()`) |
 
 ---
@@ -23,8 +24,9 @@ Saat naskah `.docx` dibuat, dikonversi, atau diolah melalui skrip Python (`pytho
 
 Saat membersihkan berkas `.docx` yang terhubung dengan **Mendeley Cite v3** atau **Zotero**:
 1. **`customXml/item*.xml` & `customXml/itemProps*.xml`:** Menyimpan *binding* data add-in Office.js (termasuk Mendeley Cite). Menghapus folder `customXml/` secara membabi buta dapat memutus tautan add-in!
-2. **Seluruh elemen `<w:sdt>` bertag `MENDELEY_CITATION_v3_...` dan `MENDELEY_BIBLIOGRAPHY`:** Di dalam `word/document.xml`, pembersihan karakter tak kasatmata hanya menyentuh isi teks terlarang dan **tidak boleh** mengubah struktur `<w:sdtPr>`, `<w:tag>`, atau payload Base64 JSON Mendeley.
-3. **`word/styles.xml`, `word/numbering.xml`, `word/fontTable.xml`, `[Content_Types].xml`, `_rels/`:** Bagian struktural inti OOXML; tetap dipertahankan utuh.
+2. **`word/webextensions/taskpanes.xml` & `word/webextensions/webextension*.xml`:** Menyimpan aktivasi panel add-in Mendeley Cite di Microsoft Word (wajib ikut dilindungi dan disalin bersama `[Content_Types].xml` dan `_rels/.rels` saat adaptasi lintas-template).
+3. **Seluruh elemen `<w:sdt>` bertag `MENDELEY_CITATION_v3_...` dan `MENDELEY_BIBLIOGRAPHY`:** Di dalam `word/document.xml`, pembersihan karakter tak kasatmata hanya menyentuh isi teks terlarang dan **tidak boleh** mengubah struktur `<w:sdtPr>`, `<w:tag>`, atau payload Base64 JSON Mendeley.
+4. **`word/styles.xml`, `word/numbering.xml`, `word/fontTable.xml`, `[Content_Types].xml`, `_rels/`:** Bagian struktural inti OOXML; tetap dipertahankan utuh.
 
 ---
 

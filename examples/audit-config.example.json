@@ -1,0 +1,49 @@
+{
+  "_comment": "Salin berkas ini ke proyek riset Anda dan sesuaikan pola khusus proyek tanpa mengubah skrip inti plugin.",
+  "mode": "pure-narrative",
+  "internal_code_patterns": [
+    "D\\d+",
+    "KD\\d*",
+    "KM\\d*",
+    "KT\\d*",
+    "KOR-\\d+",
+    "REP-[A-Z]+"
+  ],
+  "url_pollution_domains": [
+    "archive.org",
+    "kupdf.net",
+    "researchgate.net",
+    "academia.edu"
+  ],
+  "allowed_web_domains": [
+    "doi.org"
+  ],
+  "non_italic_names": [
+    "TikTok",
+    "YouTube",
+    "Instagram",
+    "Facebook",
+    "WhatsApp",
+    "Google Scholar",
+    "Mendeley",
+    "Zotero"
+  ],
+  "allowed_bold_label_regex": "^(Data|Bait|Larik|Kutipan|Korpus|Teks|Contoh|Informan|Partisipan|Responden|Tabel|Gambar)\\s*[\\dA-Z]",
+  "section_aliases": {
+    "pendahuluan": ["latar belakang masalah", "pendahuluan dan kajian pustaka"],
+    "metode": ["metodologi penelitian", "metode kajian"],
+    "hasil_pembahasan": ["temuan dan diskusi", "hasil penelitian dan pembahasan"],
+    "kesimpulan": ["simpulan dan saran", "kesimpulan dan saran"]
+  },
+  "word_budget_shares": {
+    "pendahuluan": 18,
+    "metode": 13,
+    "hasil_pembahasan": 62,
+    "kesimpulan": 7
+  },
+  "section_tolerance_pct": 10,
+  "abstract_words": [190, 250],
+  "redundancy_threshold": 0.6,
+  "forbid_page_in_theory_citations": false,
+  "forbid_paragraph_location_markers": false
+}

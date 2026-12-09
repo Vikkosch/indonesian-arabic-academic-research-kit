@@ -51,6 +51,15 @@ Dokumen ini merinci spesifikasi teknis penulisan dan konversi `.ris` serta `.bib
 ### 2.5. Karakter `&` dalam BibTeX & RIS
 * Dalam file `.bib`, karakter `&` pada nama jurnal atau judul (misal `Studia Islamica & Arabica`) aman di dalam `{...}` untuk sebagian besar importer (Mendeley/Zotero), kecuali jika dikompilasi langsung dengan mesin LaTeX (`pdflatex`), di mana harus ditulis `\&`. Untuk target Mendeley/Word, hindari `\&` agar tidak ikut tercetak backslash-nya.
 
+### 2.6. Batas Panjang `edition <= 20` Karakter di Mendeley Reference Manager (Temuan Lapangan Kritis)
+* **Gejala Bug:** Ketika mengimpor `.bib` atau `.ris` buku ke Mendeley Reference Manager, satu entri buku gagal masuk secara diam-diam (*silent reject*) meskipun sintaks BibTeX-nya tampak normal.
+* **Akar Masalah:** Skema kolom `edition` (`ET` pada RIS / `edition` pada BibTeX) di Mendeley memiliki batas panjang keras **maksimal 20 karakter** (contoh gagal: `edition = {Edisi yang Diperbarui, Cet. 16}` = 30 karakter).
+* **Solusi Wajib:** Ringkas nilai `edition`/`ET` menjadi `<= 20` karakter (mis. `edition = {Ed. Diperbarui}` atau `edition = {Cet. 16}`), lalu pindahkan rincian lengkap cetakan ke field `note` / `N1`.
+
+### 2.7. Keseimbangan Kurung Kurawal BibTeX & Validasi DOI Salah Cetak via Crossref
+* Hindari sistem transliterasi ASCII lama yang menyisipkan tanda `}` di tengah judul (mis. `Tad}a>dd`), karena menutup field `title` secara prematur dan merusak field `file = {...}` di bawahnya.
+* Sebagian artikel jurnal memiliki **DOI salah cetak pada PDF** (mengembalikan HTTP 404 saat diakses, sementara DOI aktifnya memakai prefix/nomor lain di Crossref). Selalu uji via `bib_ris_auditor.py check-doi`.
+
 ---
 
 ## 3. Pengenalan Header, Laman Awal (`SP`), & Pengecualian Halaman Akhir (`EP`)

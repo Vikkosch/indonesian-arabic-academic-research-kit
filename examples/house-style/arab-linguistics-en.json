@@ -1,0 +1,36 @@
+{
+  "name": "arab-linguistics-en",
+  "description": "Profil jurnal internasional berbahasa Inggris bidang Linguistik dan Sastra Arab (APA 7, opsional diakritik IJMES konsisten).",
+  "register": {
+    "language": "en",
+    "tone": "international-academic-precise",
+    "perspective": "third-person-or-measured-we",
+    "theoryDiscipline": "primary-framework-grounded",
+    "notes": [
+      "Avoid AI-isms (delve, tapestry, pivotal, multifaceted, not X but Y contrasts, dramatic one-line closers).",
+      "Keep Arabic verbatim quotations protected; never run English AI-detectors on Arabic text."
+    ]
+  },
+  "mechanics": {
+    "paperSizeCm": [21.0, 29.7],
+    "marginsCm": [2.54, 2.54, 2.54, 2.54],
+    "fontLatin": "Times New Roman",
+    "fontSizeBodyPt": 12,
+    "fontArabic": "Times New Roman",
+    "fontSizeArabicPt": 12,
+    "citationStyle": "APA-7",
+    "citationPageNumbers": "optional",
+    "transliteration": "ijmes-diacritics",
+    "dataMode": "pure-narrative",
+    "emDash": "sparing",
+    "enDashInProse": "range-only",
+    "guillemets": "never",
+    "boldInProse": "never",
+    "pronounSaya": "allowed",
+    "forbidBila": false,
+    "forbidEtAlInNonCitationProse": false,
+    "wordRange": [4500, 8000],
+    "abstractWords": [150, 250],
+    "conclusionMaxParagraphs": 3
+  }
+}

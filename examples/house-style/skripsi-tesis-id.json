@@ -1,0 +1,36 @@
+{
+  "name": "skripsi-tesis-id",
+  "description": "Profil makalah, proposal, skripsi, atau tesis berbahasa Indonesia ber-cover (A4, margin jilid 4-4-3-3 cm).",
+  "register": {
+    "language": "id",
+    "tone": "akademik-formal-sistematis",
+    "perspective": "orang-ketiga-atau-peneliti",
+    "theoryDiscipline": "satu-teori-utama-atau-kerangka-terintegrasi",
+    "notes": [
+      "Halaman sampul (cover) terpisah tanpa nomor halaman (different_first_page_header_footer = true).",
+      "Bab metode membedakan tegas rumpun metode bahasa (Mahsun/Sudaryanto) vs studi teks sosial (Miles et al./Sugiyono)."
+    ]
+  },
+  "mechanics": {
+    "paperSizeCm": [21.0, 29.7],
+    "marginsCm": [4.0, 3.0, 4.0, 3.0],
+    "fontLatin": "Times New Roman",
+    "fontSizeBodyPt": 12,
+    "fontArabic": "Traditional Arabic",
+    "fontSizeArabicPt": 16,
+    "citationStyle": "APA-7",
+    "citationPageNumbers": "optional",
+    "transliteration": "plain-ascii-apostrophe",
+    "dataMode": "coded-tables",
+    "emDash": "never",
+    "enDashInProse": "range-only",
+    "guillemets": "never",
+    "boldInProse": "never",
+    "pronounSaya": "never",
+    "forbidBila": true,
+    "forbidEtAlInNonCitationProse": true,
+    "wordRange": [4000, 15000],
+    "abstractWords": [200, 300],
+    "conclusionMaxParagraphs": 5
+  }
+}

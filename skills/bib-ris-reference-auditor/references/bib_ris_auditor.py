@@ -1,27 +1,43 @@
+#!/usr/bin/env python3
 """
-Auditor Komprehensif Berkas .ris, .bib, Berkas Fisik Lokal, & Naskah .docx
+bib_ris_auditor.py - Auditor & Utilitas Komprehensif Berkas .ris, .bib, Berkas Fisik Lokal, & Naskah .docx (v2.0.0)
 
 Fitur:
-  1. Memeriksa paritas 1-to-1 antara berkas fisik (PDF/DOCX/TXT) di folder references
-     dengan entri L1 (.ris) dan file (.bib).
-  2. Mendeteksi polusi URL generik (UR di .ris / url= di .bib) di luar entri web (@misc/ELEC).
-  3. Mendeteksi dugaan nama lembaga tanpa {{...}} di .bib atau berpotensi pecah di .ris.
-  4. Membandingkan kesetaraan jumlah entri dan judul antara .ris dan .bib.
-  5. Opsional (--docx): memeriksa sinkronisasi sitasi & daftar pustaka dengan tag SDT Mendeley.
-  6. Mode 'peek <folder>': mengekstrak teks 3 halaman pertama PDF/DOCX guna verifikasi judul/tahun/DOI.
+  1. audit     : paritas 1-to-1 berkas fisik vs L1 (.ris) & file (.bib), cek polusi URL,
+                 strict BibTeX brace-balance parser (tangkap bug seperti Tad}a>dd),
+                 cek batas Mendeley `edition <= 20` karakter (ET / edition),
+                 cek lembaga ({{...}} / koma trailing), cek mononim, cek berkas residu (.bak),
+                 cek SP-EP vs halaman PDF, blokir Zona Dapus dari DOI hijacking,
+                 deteksi kemiripan ortografi, dan audit dua arah .docx (XML-aware <w:sdt>).
+  2. peek      : ekstrak halaman 1-2 & 2 halaman akhir PDF + ukuran biner riil (anti salah vonis 0 byte).
+  3. dedup     : deteksi duplikat biner SHA-256 & kemiripan judul berekstensi sama
+                 (menghormati aturan "no duplicates except different file extension types").
+  4. subset    : ekspor tepat N entri tersitir dari master .ris/.bib untuk impor Mendeley yang bersih.
+  5. check-doi : verifikasi live DOI terhadap Crossref REST API (menangkap DOI salah cetak / HTTP 404).
+  6. rename    : penamaan ulang seragam berkas fisik berbasis metadata RIS (dry-run default, --apply untuk eksekusi).
 
-Penggunaan:
-  python bib_ris_auditor.py audit "D:\\path\\references" --ris "ref.ris" --bib "ref.bib"
-  python bib_ris_auditor.py audit "D:\\path\\references" --ris "ref.ris" --bib "ref.bib" --docx "naskah.docx"
-  python bib_ris_auditor.py peek "D:\\path\\references" --limit 5
+Penggunaan CLI:
+  python bib_ris_auditor.py audit "path/references" --ris "ref.ris" --bib "ref.bib" --docx "naskah.docx" --allowed-domains "doi.org"
+  python bib_ris_auditor.py peek "path/references" --limit 5
+  python bib_ris_auditor.py dedup "path/references"
+  python bib_ris_auditor.py subset --ris "ref.ris" --bib "ref.bib" --keys "Ullmann1962,Ryding2005" --out-prefix "cited_only"
+  python bib_ris_auditor.py check-doi --ris "ref.ris"
+  python bib_ris_auditor.py rename "path/references" --ris "ref.ris" --pattern "{year} - {title}"
 """
 
 import argparse
 from difflib import SequenceMatcher
+import hashlib
+import json
 import os
 import re
 import sys
 import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+
+MENDELEY_MAX_EDITION_LEN = 20
 
 INSTITUTION_HINTS = [
     "majma", "lughah", "kementerian", "ministry", "departemen", "badan ",
@@ -47,6 +63,8 @@ COVER_SHEET_HINTS = [
     "your use of the jstor archive",
 ]
 
+BACKUP_EXTS = (".bak", ".full_bak", ".orig", ".tmp", ".old")
+
 REFERENCES_HEADING_RE = re.compile(
     r"(?:^|\n)\s*(?:\d+\.?\s*)?(?:references|bibliography|works cited|daftar pustaka|kepustakaan|المصادر والمراجع|المراجع)\b",
     re.I,
@@ -54,18 +72,12 @@ REFERENCES_HEADING_RE = re.compile(
 
 
 def ascii_fold(text):
-    """Melipat huruf berdiakritik menjadi ASCII dasar khusus untuk deteksi kemiripan."""
     nfkd = unicodedata.normalize("NFKD", text or "")
     s = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
     return re.sub(r"[‘’'ʻʼ`ʿʾ\-]", "", s).lower().strip()
 
 
 def orthographic_skeleton(name):
-    """
-    Menghasilkan kerangka ortografi untuk mendeteksi varian ejaan mirip
-    seperti Mohammed/Mohammad/Muhammad/Muhamad atau Sugiyono/Sugiono/Sugino.
-    Hanya dipakai untuk alarm deteksi, tidak pernah mengubah data asli.
-    """
     s = re.sub(r"[^a-z]", "", ascii_fold(name))
     s = re.sub(r"(.)\1+", r"\1", s)
     s = s.replace("y", "i")
@@ -78,7 +90,6 @@ def surname_of(au_str):
 
 
 def detect_similarity_risks(entries, is_ris=True):
-    """Mendeteksi risiko halusinasi kemiripan nama penulis, judul, penerbit, dan tahun sama."""
     records = []
     for e in entries:
         eid = e.get("ID", "?") if is_ris else e.get("_key", "?")
@@ -99,7 +110,6 @@ def detect_similarity_risks(entries, is_ris=True):
             "fname": os.path.basename(f_path) if f_path else "",
         })
 
-    # 1. Varian ejaan nama antar entri (contoh: Sugiyono vs Sugino, Mohammed vs Muhammad)
     name_pairs = []
     all_surnames = {}
     for rec in records:
@@ -119,7 +129,6 @@ def detect_similarity_risks(entries, is_ris=True):
             if sk_match or sim >= 0.85:
                 name_pairs.append((f"{a} ({sorted(all_surnames[a])[:2]})", f"{b} ({sorted(all_surnames[b])[:2]})", f"sim={sim:.2f}"))
 
-    # 2. Kemiripan judul tinggi (edisi berbeda / kitab ganda)
     title_pairs = []
     for i in range(len(records)):
         for j in range(i + 1, len(records)):
@@ -130,7 +139,6 @@ def detect_similarity_risks(entries, is_ris=True):
             if r >= 0.78:
                 title_pairs.append((records[i]["id"], records[j]["id"], f"ratio={r:.2f}"))
 
-    # 3. Kemiripan penerbit (tidak identik tetapi dekat)
     pub_pairs = []
     pubs = sorted({r["pub"] for r in records if len(r["pub"]) >= 6})
     for i in range(len(pubs)):
@@ -142,7 +150,6 @@ def detect_similarity_risks(entries, is_ris=True):
             if r >= 0.82:
                 pub_pairs.append((pubs[i], pubs[j], f"ratio={r:.2f}"))
 
-    # 4. Tabrakan Penulis Pertama + Tahun Sama
     ay_map = {}
     for rec in records:
         if rec["first_sur"] and rec["year"]:
@@ -154,7 +161,8 @@ def detect_similarity_risks(entries, is_ris=True):
 
 def parse_ris(path):
     entries = []
-    cur = {}
+    cur = None
+    raw_lines = []
     with open(path, "r", encoding="utf-8-sig") as f:
         for line_no, raw in enumerate(f, 1):
             line = raw.rstrip("\r\n")
@@ -166,11 +174,16 @@ def parse_ris(path):
             tag, val = m.group(1), m.group(2).strip()
             if tag == "TY":
                 cur = {"_line": line_no, "TY": val, "AU": [], "UR": [], "L1": []}
+                raw_lines = [line]
             elif tag == "ER":
-                if cur:
+                if cur is not None:
+                    raw_lines.append(line)
+                    cur["_raw_block"] = "\n".join(raw_lines)
                     entries.append(cur)
-                cur = {}
+                cur = None
+                raw_lines = []
             elif cur is not None:
+                raw_lines.append(line)
                 if tag in ("AU", "UR", "L1"):
                     cur.setdefault(tag, []).append(val)
                 else:
@@ -179,42 +192,116 @@ def parse_ris(path):
 
 
 def parse_bib(path):
+    """
+    Parser BibTeX sadar kurung kurawal (mendukung nilai multi-baris dan mendeteksi
+    ketidakseimbangan kurung kurawal seperti kesalahan transliterasi ASCII `Tad}a>dd`).
+    Mengembalikan (entries, syntax_errors).
+    """
     with open(path, "r", encoding="utf-8-sig") as f:
         text = f.read()
 
     entries = []
+    syntax_errors = []
     pattern = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", re.MULTILINE)
     starts = list(pattern.finditer(text))
     for i, m in enumerate(starts):
         etype = m.group(1).lower()
         key = m.group(2).strip()
-        start_pos = m.end()
+        start_pos = m.start()
         end_pos = starts[i + 1].start() if i + 1 < len(starts) else len(text)
-        block = text[start_pos:end_pos]
-        fields = {"_type": etype, "_key": key, "_raw": block}
-        for fm in re.finditer(r"^\s*([a-zA-Z0-9_]+)\s*=\s*\{(.*?)\}\s*,?\s*$", block, re.MULTILINE):
-            fields[fm.group(1).lower()] = fm.group(2).strip()
+        raw_entry = text[start_pos:end_pos].strip()
+
+        # Cek keseimbangan kurung kurawal pada keseluruhan blok entri
+        depth = 0
+        premature_close = False
+        body_start = m.end() - start_pos
+        for idx_c, ch in enumerate(raw_entry):
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth < 0:
+                    syntax_errors.append((key, "kurung kurawal tutup '}' berlebih/cacat"))
+                    break
+                if depth == 0 and idx_c < len(raw_entry) - 1:
+                    trailing = raw_entry[idx_c + 1:].strip()
+                    if trailing and not trailing.startswith("%"):
+                        premature_close = True
+                        syntax_errors.append((key, f"entri tertutup dini oleh '}}' sebelum selesai: {trailing[:45]!r}"))
+                        break
+        if depth > 0:
+            syntax_errors.append((key, f"kurung kurawal terbuka '{{' tidak tertutup (selisih={depth})"))
+
+        body = raw_entry[body_start:]
+        fields = {"_type": etype, "_key": key, "_raw_entry": raw_entry}
+
+        # Parse field dengan pelacakan kedalaman kurung kurawal (mendukung multiline & {{...}})
+        pos = 0
+        n = len(body)
+        while pos < n:
+            fm = re.search(r"([a-zA-Z0-9_\-]+)\s*=\s*", body[pos:])
+            if not fm:
+                break
+            fname = fm.group(1).lower()
+            vpos = pos + fm.end()
+            while vpos < n and body[vpos].isspace():
+                vpos += 1
+            if vpos >= n:
+                break
+            if body[vpos] == "{":
+                d = 1
+                j = vpos + 1
+                while j < n and d > 0:
+                    if body[j] == "{":
+                        d += 1
+                    elif body[j] == "}":
+                        d -= 1
+                    j += 1
+                val = body[vpos + 1: j - 1].strip() if d == 0 else body[vpos + 1:].strip()
+                fields[fname] = re.sub(r"\s+", " ", val)
+                pos = j
+            elif body[vpos] == '"':
+                j = vpos + 1
+                while j < n and not (body[j] == '"' and body[j - 1] != "\\"):
+                    j += 1
+                fields[fname] = body[vpos + 1: j].strip()
+                pos = j + 1
+            else:
+                j = vpos
+                while j < n and body[j] not in ",}\r\n":
+                    j += 1
+                fields[fname] = body[vpos:j].strip()
+                pos = j
+
         entries.append(fields)
-    return entries
+    return entries, syntax_errors
 
 
 def norm_path(p):
     return os.path.normpath(p.strip().replace("/", os.sep))
 
 
-def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
-    disk_files = {
-        os.path.normcase(os.path.normpath(os.path.join(ref_dir, fn))): fn
-        for fn in os.listdir(ref_dir)
-        if os.path.isfile(os.path.join(ref_dir, fn))
-        and not fn.lower().endswith((".ris", ".bib", ".tmp"))
-        and not fn.startswith("~$")
-    }
-    print(f"=== AUDIT REFERENSI ===")
-    print(f"Folder fisik : {ref_dir} ({len(disk_files)} berkas dokumen)")
+def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None, allowed_domains=None):
+    allowed_web_hosts = tuple(d.strip().lower() for d in (allowed_domains or ["doi.org"]) if d.strip())
+    disk_files = {}
+    backup_files = []
+    for fn in os.listdir(ref_dir):
+        full = os.path.join(ref_dir, fn)
+        if not os.path.isfile(full) or fn.startswith("~$"):
+            continue
+        low = fn.lower()
+        if low.endswith(BACKUP_EXTS):
+            backup_files.append(fn)
+            continue
+        if low.endswith((".ris", ".bib")):
+            continue
+        disk_files[os.path.normcase(os.path.normpath(full))] = fn
+
+    print("=== AUDIT REFERENSI (v2.0) ===")
+    print(f"Folder fisik : {ref_dir} ({len(disk_files)} berkas dokumen | residu cadangan={len(backup_files)} {backup_files[:5]})")
 
     ris_entries = parse_ris(ris_path) if ris_path else []
-    bib_entries = parse_bib(bib_path) if bib_path else []
+    bib_entries, bib_syntax_errors = parse_bib(bib_path) if bib_path else ([], [])
 
     if ris_path:
         print(f"\n[1] Audit RIS: {ris_path} ({len(ris_entries)} entri)")
@@ -223,12 +310,15 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
         missing_l1 = []
         inst_warn_ris = []
         missing_year_ris = []
+        edition_too_long_ris = []
 
         for e in ris_entries:
             eid = e.get("ID", f"line {e.get('_line')}")
             ty = e.get("TY", "?")
             if not e.get("PY"):
                 missing_year_ris.append(eid)
+            if e.get("ET") and len(e["ET"]) > MENDELEY_MAX_EDITION_LEN:
+                edition_too_long_ris.append((eid, len(e["ET"]), e["ET"]))
             if e.get("UR") and ty not in ("ELEC", "GEN"):
                 ur_pollutions.append((eid, ty, e["UR"]))
             if not e.get("L1"):
@@ -247,7 +337,6 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
 
         unindexed_ris = [fn for np, fn in sorted(disk_files.items(), key=lambda x: x[1]) if np not in ris_files]
 
-        # Cek konsistensi rentang SP-EP vs jumlah halaman PDF & verifikasi DOI bukan dari zona Dapus
         page_mismatches = []
         doi_checks = []
         try:
@@ -285,13 +374,14 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
                     except Exception:
                         pass
 
-        print(f"    - Polusi UR (non-ELEC/GEN)  : {len(ur_pollutions)} -> {ur_pollutions[:5]}")
-        print(f"    - L1 hilang / path putus    : {len(missing_l1)} -> {missing_l1[:5]}")
+        print(f"    - Polusi UR (non-ELEC/GEN)   : {len(ur_pollutions)} -> {ur_pollutions[:5]}")
+        print(f"    - L1 hilang / path putus     : {len(missing_l1)} -> {missing_l1[:5]}")
         print(f"    - Berkas fisik belum di-RIS  : {len(unindexed_ris)} -> {unindexed_ris[:5]}")
-        print(f"    - Lembaga tanpa koma di RIS : {len(inst_warn_ris)} -> {inst_warn_ris}")
-        print(f"    - Tahun (PY) kosong         : {len(missing_year_ris)} -> {missing_year_ris}")
-        print(f"    - Selisih SP-EP vs jml PDF  : {len(page_mismatches)} -> {page_mismatches}")
-        print(f"    - Audit DOI Front-Matter    : {len(doi_checks)} -> {doi_checks}")
+        print(f"    - Lembaga tanpa koma di RIS  : {len(inst_warn_ris)} -> {inst_warn_ris}")
+        print(f"    - Tahun (PY) kosong          : {len(missing_year_ris)} -> {missing_year_ris}")
+        print(f"    - ET > {MENDELEY_MAX_EDITION_LEN} char (bug Mendeley): {len(edition_too_long_ris)} -> {edition_too_long_ris}")
+        print(f"    - Selisih SP-EP vs jml PDF   : {len(page_mismatches)} -> {page_mismatches}")
+        print(f"    - Audit DOI Front-Matter     : {len(doi_checks)} -> {doi_checks}")
 
     if bib_path:
         print(f"\n[2] Audit BibTeX: {bib_path} ({len(bib_entries)} entri)")
@@ -300,10 +390,13 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
         missing_file_bib = []
         inst_warn_bib = []
         mononym_warn = []
+        edition_too_long_bib = []
 
         for e in bib_entries:
             ekey = e["_key"]
             etype = e["_type"]
+            if "edition" in e and len(e["edition"]) > MENDELEY_MAX_EDITION_LEN:
+                edition_too_long_bib.append((ekey, len(e["edition"]), e["edition"]))
             if "url" in e and etype not in ("misc", "online"):
                 url_pollutions.append((ekey, etype, e["url"]))
             fval = e.get("file", "")
@@ -328,23 +421,25 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
                         mononym_warn.append((ekey, pt))
 
         unindexed_bib = [fn for np, fn in sorted(disk_files.items(), key=lambda x: x[1]) if np not in bib_files]
-        print(f"    - Polusi url= (non-misc)    : {len(url_pollutions)} -> {url_pollutions[:5]}")
-        print(f"    - File={{}} hilang/putus      : {len(missing_file_bib)} -> {missing_file_bib[:5]}")
-        print(f"    - Berkas fisik belum di-BIB  : {len(unindexed_bib)} -> {unindexed_bib[:5]}")
-        print(f"    - Lembaga tanpa {{{{...}}}}     : {len(inst_warn_bib)} -> {inst_warn_bib}")
-        print(f"    - Dugaan mononim terduplikasi: {len(mononym_warn)} -> {mononym_warn}")
+        print(f"    - Galat sintaks kurung BibTeX : {len(bib_syntax_errors)} -> {bib_syntax_errors}")
+        print(f"    - Polusi url= (non-misc)      : {len(url_pollutions)} -> {url_pollutions[:5]}")
+        print(f"    - File={{}} hilang/putus        : {len(missing_file_bib)} -> {missing_file_bib[:5]}")
+        print(f"    - Berkas fisik belum di-BIB   : {len(unindexed_bib)} -> {unindexed_bib[:5]}")
+        print(f"    - Lembaga tanpa {{{{...}}}}       : {len(inst_warn_bib)} -> {inst_warn_bib}")
+        print(f"    - Dugaan mononim terduplikasi : {len(mononym_warn)} -> {mononym_warn}")
+        print(f"    - edition > {MENDELEY_MAX_EDITION_LEN} char (Mendeley): {len(edition_too_long_bib)} -> {edition_too_long_bib}")
 
     if ris_path and bib_path:
         ris_ids = {e.get("ID") for e in ris_entries if e.get("ID")}
         bib_ids = {e["_key"] for e in bib_entries}
-        print(f"\n[3] Paritas RIS vs BIB")
+        print("\n[3] Paritas RIS vs BIB")
         print(f"    - Di RIS tetapi tidak di BIB: {sorted(ris_ids - bib_ids)}")
         print(f"    - Di BIB tetapi tidak di RIS: {sorted(bib_ids - ris_ids)}")
 
     sim_source = ris_entries if ris_entries else bib_entries
     if sim_source:
         n_pairs, t_pairs, p_pairs, ay_col = detect_similarity_risks(sim_source, is_ris=bool(ris_entries))
-        print(f"\n[4] Deteksi Risiko Kemiripan & Potensi Halusinasi (Disambiguasi Wajib)")
+        print("\n[4] Deteksi Risiko Kemiripan & Potensi Halusinasi (Disambiguasi Wajib)")
         print(f"    - Varian nama mirip (cek ejaan) : {len(n_pairs)} -> {n_pairs}")
         print(f"    - Judul mirip/edisi ganda       : {len(t_pairs)} -> {t_pairs}")
         print(f"    - Penerbit mirip                : {len(p_pairs)} -> {p_pairs}")
@@ -358,7 +453,6 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
             doc = Document(docx_path)
             all_lines = ["".join(t.text or "" for t in p._p.iter(qn("w:t"))).strip() for p in doc.paragraphs]
 
-            # Cek body-level <w:sdt> MENDELEY_BIBLIOGRAPHY terlebih dahulu (diabaikan oleh doc.paragraphs!)
             mb_entries = []
             for sdt in doc.element.body.findall(qn("w:sdt")):
                 tag = sdt.find(f".//{qn('w:tag')}")
@@ -370,7 +464,7 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
                             if txt:
                                 mb_entries.append(txt)
 
-            dp_idx = next((i for i, t in enumerate(all_lines) if t.upper() == "DAFTAR PUSTAKA"), -1)
+            dp_idx = next((i for i, t in enumerate(all_lines) if t.upper() in ("DAFTAR PUSTAKA", "REFERENCES")), -1)
             if mb_entries:
                 bib_source = "MENDELEY_BIBLIOGRAPHY SDT"
                 bib_doc = mb_entries
@@ -387,19 +481,16 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
             body_fold = ascii_fold("\n".join(body_lines))
             uncited = []
             url_pollution_docx = []
-            allowed_web_hosts = ("doi.org/", "aldiwan.net")
 
             for entry_txt in bib_doc:
                 ym = re.search(r"\((t\.t\.|n\.d\.|\d{4}[a-z]?)\)", entry_txt)
                 yr = ym.group(1) if ym else ""
-                fam_raw = entry_txt[:ym.start()].split("&")[0].split(",")[0].strip().rstrip(".") if ym else entry_txt[:25]
+                fam_raw = entry_txt[: ym.start()].split("&")[0].split(",")[0].strip().rstrip(".") if ym else entry_txt[:25]
                 fam_fold = ascii_fold(fam_raw)
                 if yr and fam_fold:
-                    # Cocokkan marga + tahun pada teks isi (termasuk sitasi dalam <w:sdt>)
                     yr_fold = ascii_fold(yr)
                     matched = bool(re.search(rf"{re.escape(fam_fold)}[^\n]{{0,80}}\b{re.escape(yr_fold)}\b", body_fold))
                     if not matched and len(fam_fold.split()) >= 2:
-                        # Fallback untuk nama lembaga / marga majemuk (mis. kata pertama + terakhir)
                         parts = [w for w in fam_fold.split() if len(w) >= 3]
                         if parts:
                             matched = bool(re.search(rf"{re.escape(parts[0])}[^\n]{{0,80}}\b{re.escape(yr_fold)}\b", body_fold))
@@ -414,7 +505,7 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
             diacritic_chars = re.findall(r"[\u0100-\u024F\u1E00-\u1EFF\u02BF\u02BE]", full_docx_text)
 
             print(f"\n[5] Audit Naskah Word: {docx_path}")
-            print(f"    - Sumber Daftar Pustaka     : {bib_source}")
+            print(f"    - Sumber Daftar Pustaka     : {bib_source} (allowed_domains={list(allowed_web_hosts)})")
             print(f"    - Entri Daftar Pustaka DOCX : {len(bib_doc)}")
             print(f"    - Potensi tak tersitir      : {len(uncited)} -> {uncited}")
             print(f"    - Polusi URL di Dapus DOCX  : {len(url_pollution_docx)} -> {url_pollution_docx}")
@@ -424,7 +515,7 @@ def audit_all(ref_dir, ris_path=None, bib_path=None, docx_path=None):
 
 
 def peek_sources(ref_dir, limit=10, filter_text=""):
-    """Membaca teks halaman awal (header & SP) serta 2 halaman akhir (cek pengecualian EP)."""
+    """Membaca teks halaman awal (header & SP), 2 halaman akhir (cek EP), serta ukuran biner riil."""
     try:
         import pymupdf
     except ImportError:
@@ -442,7 +533,11 @@ def peek_sources(ref_dir, limit=10, filter_text=""):
         low = fn.lower()
         if low.endswith(".pdf") and pymupdf is not None:
             count += 1
-            print(f"\n=== [{count}] {fn} ===")
+            size_kb = os.path.getsize(full) / 1024.0
+            print(f"\n=== [{count}] {fn} ({size_kb:.1f} KB) ===")
+            if size_kb <= 0:
+                print("  [ERROR] Berkas benar-benar 0 byte.")
+                continue
             try:
                 doc = pymupdf.open(full)
                 n = len(doc)
@@ -480,32 +575,189 @@ def peek_sources(ref_dir, limit=10, filter_text=""):
                     if idx == 1 and re.search(r"\b\d{5,7}\b", hdr) and re.search(r"\(\d{4}\)", hdr):
                         flags.append("POSSIBLE_ARTICLE_NUMBER")
                     flag_str = f" [{' '.join(flags)}]" if flags else ""
-                    print(f"  P{idx+1}{flag_str} (len={len(txt)}): HDR={hdr!r}")
+                    print(f"  P{idx + 1}{flag_str} (len={len(txt)}): HDR={hdr!r}")
                     if ftr and ftr != hdr:
                         print(f"     FTR={ftr!r}")
                 if not extracted_any:
-                    print("  [Info] Teks halaman awal/akhir kosong (kemungkinan PDF hasil pindaian gambar/OCR dibutuhkan).")
+                    print("  [Info] Teks kosong tetapi ukuran berkas > 0 KB (PDF pindaian/OCR dibutuhkan; BUKAN file korup 0 byte!).")
             except Exception as e:
-                print(f"  ERROR PDF: {e}")
+                print(f"  ERROR PDF (ukuran={size_kb:.1f} KB — uji buka manual/render sebelum memvonis korup): {e}")
+
+
+def cmd_dedup(ref_dir):
+    """Deteksi duplikat biner SHA-256 dan duplikat judul dengan ekstensi sejenis."""
+    by_hash = {}
+    files = []
+    for fn in sorted(os.listdir(ref_dir)):
+        full = os.path.join(ref_dir, fn)
+        if not os.path.isfile(full) or fn.startswith("~$") or fn.lower().endswith((".ris", ".bib") + BACKUP_EXTS):
+            continue
+        h = hashlib.sha256()
+        with open(full, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        digest = h.hexdigest()
+        by_hash.setdefault(digest, []).append(fn)
+        stem, ext = os.path.splitext(fn)
+        files.append((fn, ascii_fold(re.sub(r"^\d{4}\s*-\s*", "", stem)), ext.lower(), os.path.getsize(full)))
+
+    exact_dups = [v for v in by_hash.values() if len(v) > 1]
+    same_ext_near = []
+    diff_ext_allowed = []
+    for i in range(len(files)):
+        for j in range(i + 1, len(files)):
+            f1, s1, e1, sz1 = files[i]
+            f2, s2, e2, sz2 = files[j]
+            if len(s1) < 4 or len(s2) < 4:
+                continue
+            r = SequenceMatcher(None, s1, s2).ratio()
+            if r >= 0.85:
+                if e1 == e2:
+                    same_ext_near.append((f1, f2, f"sim={r:.2f}", f"{sz1/1024:.0f}KB vs {sz2/1024:.0f}KB"))
+                else:
+                    diff_ext_allowed.append((f1, f2, f"{e1} vs {e2}"))
+
+    print(f"=== AUDIT DUPLIKASI REFERENSI: {ref_dir} ===")
+    print(f"  Total berkas diperiksa             : {len(files)}")
+    print(f"  Duplikat biner identik (SHA-256)   : {len(exact_dups)}")
+    for grp in exact_dups:
+        print(f"    [EXACT] {grp}")
+    print(f"  Dugaan duplikat ekstensi SEJENIS   : {len(same_ext_near)}")
+    for pair in same_ext_near:
+        print(f"    [SAME-EXT] {pair}")
+    print(f"  Ekstensi BERBEDA (diizinkan sah)   : {len(diff_ext_allowed)}")
+    for pair in diff_ext_allowed:
+        print(f"    [DIFF-EXT OK] {pair}")
+
+
+def cmd_subset(ris_path, bib_path, keys_csv, out_prefix):
+    want = {k.strip() for k in keys_csv.split(",") if k.strip()}
+    if not want:
+        print("ERROR: --keys kosong.", file=sys.stderr)
+        sys.exit(2)
+    print(f"=== EKSPOR SUBSET REFERENSI ({len(want)} kunci) ===")
+    if ris_path:
+        ris_entries = parse_ris(ris_path)
+        kept = [e for e in ris_entries if e.get("ID") in want]
+        missing = sorted(want - {e.get("ID") for e in kept})
+        out_ris = out_prefix + ".ris"
+        with open(out_ris, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n\n".join(e["_raw_block"] for e in kept) + "\n")
+        print(f"  RIS -> {out_ris}: {len(kept)}/{len(want)} entri | tidak ditemukan={missing}")
+    if bib_path:
+        bib_entries, _ = parse_bib(bib_path)
+        kept = [e for e in bib_entries if e["_key"] in want]
+        missing = sorted(want - {e["_key"] for e in kept})
+        out_bib = out_prefix + ".bib"
+        with open(out_bib, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n\n".join(e["_raw_entry"] for e in kept) + "\n")
+        print(f"  BIB -> {out_bib}: {len(kept)}/{len(want)} entri | tidak ditemukan={missing}")
+
+
+def cmd_check_doi(ris_path=None, bib_path=None):
+    dois = []
+    if ris_path:
+        for e in parse_ris(ris_path):
+            if e.get("DO"):
+                dois.append((e.get("ID", "?"), e["DO"].strip(), e.get("TI", "")))
+    elif bib_path:
+        entries, _ = parse_bib(bib_path)
+        for e in entries:
+            if e.get("doi"):
+                dois.append((e["_key"], e["doi"].strip(), e.get("title", "")))
+    print(f"=== VERIFIKASI LIVE DOI CROSSREF ({len(dois)} entri) ===")
+    for eid, doi, title in dois:
+        clean_doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi, flags=re.I)
+        url = "https://api.crossref.org/works/" + urllib.parse.quote(clean_doi, safe="")
+        req = urllib.request.Request(url, headers={"User-Agent": "IndonesianArabicAcademicResearchKit/2.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace")).get("message", {})
+                cr_title = (data.get("title") or [""])[0]
+                sim = SequenceMatcher(None, ascii_fold(title), ascii_fold(cr_title)).ratio()
+                flag = "OK" if sim >= 0.7 else f"CEK_JUDUL (sim={sim:.2f})"
+                print(f"  [{flag}] {eid} | DOI={clean_doi} | Crossref={cr_title[:75]!r}")
+        except urllib.error.HTTPError as he:
+            print(f"  [HTTP {he.code} SALAH_CETAK?] {eid} | DOI={clean_doi} | lokal={title[:60]!r}")
+        except Exception as exc:
+            print(f"  [ERR] {eid} | DOI={clean_doi} -> {exc}")
+
+
+def cmd_rename(ref_dir, ris_path, pattern="{year} - {title}", apply=False):
+    entries = parse_ris(ris_path)
+    print(f"=== RENCANA PENAMAAN ULANG ({'APPLY' if apply else 'DRY-RUN'}) ===")
+    for e in entries:
+        l1s = e.get("L1") or []
+        if not l1s:
+            continue
+        src = norm_path(l1s[0])
+        if not os.path.isfile(src):
+            print(f"  [SKIP] File tidak ada: {src}")
+            continue
+        ext = os.path.splitext(src)[1]
+        year = e.get("PY", "nd")
+        author = surname_of(e["AU"][0]) if e.get("AU") else "Anon"
+        title = re.sub(r'[\\/:*?"<>|]+', "", e.get("TI", "Untitled")).strip()[:110]
+        new_base = pattern.format(year=year, author=author, title=title).strip()
+        dst = os.path.join(ref_dir, new_base + ext)
+        if os.path.normcase(src) == os.path.normcase(dst):
+            continue
+        print(f"  {os.path.basename(src)}  ==>  {os.path.basename(dst)}")
+        if apply and not os.path.exists(dst):
+            os.rename(src, dst)
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Auditor .ris/.bib vs berkas fisik dan naskah .docx")
+    ap = argparse.ArgumentParser(description="Auditor & Utilitas .ris/.bib vs berkas fisik dan naskah .docx (v2.0)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    pa = sub.add_parser("audit", help="Audit paritas, polusi URL, lembaga, halaman PDF, dan naskah")
+    pa = sub.add_parser("audit", help="Audit paritas, polusi URL, edition<=20, sintaks BibTeX, lembaga, & naskah")
     pa.add_argument("ref_dir", help="Direktori berisi berkas fisik referensi")
     pa.add_argument("--ris", help="Path berkas .ris")
     pa.add_argument("--bib", help="Path berkas .bib")
     pa.add_argument("--docx", help="Path berkas naskah .docx (opsional)")
+    pa.add_argument("--allowed-domains", default="doi.org", help="Domain URL yang diizinkan di Dapus DOCX, dipisah koma")
 
-    pp = sub.add_parser("peek", help="Intip header halaman awal dan pengecualian halaman akhir PDF")
+    pp = sub.add_parser("peek", help="Intip header halaman awal, pengecualian akhir PDF, & ukuran biner riil")
     pp.add_argument("ref_dir", help="Direktori referensi")
-    pp.add_argument("--limit", type=int, default=5, help="Jumlah maksimal file yang dibaca")
-    pp.add_argument("--filter", default="", help="Filter nama berkas PDF (opsional)")
+    pp.add_argument("--limit", type=int, default=5)
+    pp.add_argument("--filter", default="")
+
+    pd = sub.add_parser("dedup", help="Cek duplikat SHA-256 & ekstensi sejenis (hormati ekstensi berbeda)")
+    pd.add_argument("ref_dir")
+
+    ps = sub.add_parser("subset", help="Ekspor subset khusus entri tersitir dari master .ris/.bib")
+    ps.add_argument("--ris", default=None)
+    ps.add_argument("--bib", default=None)
+    ps.add_argument("--keys", required=True, help="Daftar ID/key dipisah koma")
+    ps.add_argument("--out-prefix", required=True, help="Awalan path keluaran (tanpa ekstensi)")
+
+    pc = sub.add_parser("check-doi", help="Verifikasi live DOI terhadap Crossref REST API")
+    pc.add_argument("--ris", default=None)
+    pc.add_argument("--bib", default=None)
+
+    pr = sub.add_parser("rename", help="Penamaan ulang seragam berkas fisik berbasis RIS (default dry-run)")
+    pr.add_argument("ref_dir")
+    pr.add_argument("--ris", required=True)
+    pr.add_argument("--pattern", default="{year} - {title}")
+    pr.add_argument("--apply", action="store_true")
 
     args = ap.parse_args()
     if args.cmd == "audit":
-        audit_all(args.ref_dir, args.ris, args.bib, args.docx)
+        audit_all(
+            args.ref_dir,
+            args.ris,
+            args.bib,
+            args.docx,
+            allowed_domains=[x.strip() for x in args.allowed_domains.split(",")],
+        )
     elif args.cmd == "peek":
         peek_sources(args.ref_dir, args.limit, args.filter)
+    elif args.cmd == "dedup":
+        cmd_dedup(args.ref_dir)
+    elif args.cmd == "subset":
+        cmd_subset(args.ris, args.bib, args.keys, args.out_prefix)
+    elif args.cmd == "check-doi":
+        cmd_check_doi(args.ris, args.bib)
+    elif args.cmd == "rename":
+        cmd_rename(args.ref_dir, args.ris, pattern=args.pattern, apply=args.apply)

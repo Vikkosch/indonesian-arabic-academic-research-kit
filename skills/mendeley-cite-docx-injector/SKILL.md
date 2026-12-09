@@ -65,12 +65,18 @@ Gunakan fungsi `make_mendeley_sdt()` dari [injector-and-inspector.py](references
   ```
   lalu perbarui `manualOverride.citeprocText` serta teks di `<w:sdtContent>`.
 
-### Tahap 4: Preservasi Font Dokumen & Verifikasi
-1. Salin `<w:rPr>` dari paragraf templat dokumen asli (misal *Times New Roman 12 pt*) ke dalam `<w:r>` di `<w:sdtContent>` agar ukuran/jenis huruf sitasi tidak belang di Word.
-2. Setelah injeksi, verifikasi menggunakan mode `inspect` kembali dan pastikan:
-   * Jumlah tag `MENDELEY_CITATION_v3_` sesuai target.
-   * Tidak ada JSON terpotong atau karakter XML tak ter-escape (`&` harus valid XML; pakai `lxml`/`OxmlElement`, bukan string XML mentah).
-   * Audit teks lengkap menggunakan `full_paragraph_text(p)` memastikan tidak ada sitasi yatim maupun pustaka tak tersitir.
+### Tahap 4: Preservasi Font, Transplantasi Lintas-Template (`migrate-webext`), & Pembersihan Selektif (`prune-bib`)
+1. Salin `<w:rPr>` dari paragraf templat dokumen asli (misal *Times New Roman 12 pt* atau *Bell MT 12 pt*) ke dalam `<w:r>` di `<w:sdtContent>` agar ukuran/jenis huruf sitasi tidak belang di Word.
+2. **Transplantasi Lintas-Template Jurnal (`migrate-webext`):** Apabila naskah ber-Mendeley Cite v3 diadaptasi ke shell `.docx` template jurnal baru, memindahkan `<w:sdt>` dan `MENDELEY_BIBLIOGRAPHY` saja belum cukup untuk menghidupkan panel add-in Mendeley di Word. Jalankan:
+   ```bash
+   python references/injector-and-inspector.py migrate-webext "sumber_mendeley.docx" "target_template.docx" --output "hasil_terhubung.docx"
+   ```
+   untuk menyalin `word/webextensions/*` (`taskpanes.xml`, `webextension*.xml`) beserta pendaftaran `[Content_Types].xml` dan `_rels/.rels`.
+3. **Pembersihan Selektif `MENDELEY_BIBLIOGRAPHY` (`prune-bib`):** Jika suatu teori pendukung dihapus dari naskah tetapi entrinya masih tertinggal di dalam blok `MENDELEY_BIBLIOGRAPHY`, jalankan:
+   ```bash
+   python references/injector-and-inspector.py prune-bib "dokumen.docx" --remove "NamaPengarang" --output "dokumen_pruned.docx"
+   ```
+4. Setelah injeksi/transplantasi, verifikasi kembali dengan `inspect` untuk memastikan jumlah tag `MENDELEY_CITATION_v3_`, `MENDELEY_BIBLIOGRAPHY`, `customXml`, dan `word/webextensions/` utuh 100%.
 
 ---
 

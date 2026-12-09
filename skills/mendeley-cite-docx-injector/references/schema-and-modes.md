@@ -188,6 +188,14 @@ Akibatnya di naskah tercetak `(al-Lughah al-‘Arabiyyah, 2004)`. Perbaikan form
 
 Bersamaan dengan itu, ubah `manualOverride.citeprocText` dan `<w:t>` menjadi `(Majma' al-Lughah al-'Arabiyyah, 2004)`.
 
+### 2.7. Pengikatan Add-in Office.js (`word/webextensions/*`) untuk Adaptasi Lintas-Template
+Selain `<w:sdt>` pada `word/document.xml` dan `customXml/`, dokumen yang terhubung aktif dengan add-in Mendeley Cite menyimpan konfigurasi panel add-in di tiga lokasi paket ZIP `.docx`:
+1. `word/webextensions/taskpanes.xml`, `word/webextensions/webextension1.xml`, dan `word/webextensions/_rels/taskpanes.xml.rels`.
+2. Entri `<Override PartName="/word/webextensions/..." .../>` di `[Content_Types].xml`.
+3. Entri `<Relationship ... Target="word/webextensions/taskpanes.xml"/>` di `_rels/.rels`.
+
+Saat naskah dipindahkan ke shell `.docx` template jurnal baru, ketiganya wajib ikut disalin (`injector-and-inspector.py migrate-webext` atau `ooxml_template_merger.py`) agar pengguna tetap dapat menekan *Change Citation Style* (mis. APA 7 <-> Chicago 17) di Mendeley Cite Word.
+
 ---
 
 ## 3. Jebakan `python-docx` (`p.text` vs. XML Traversal)

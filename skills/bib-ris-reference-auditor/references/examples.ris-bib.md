@@ -61,9 +61,11 @@ ER  -
 @book{Sugiyono2013,
   author = {{Sugiyono}},
   title = {Metode Penelitian Kuantitatif, Kualitatif, dan R\&D},
+  edition = {Cet. 19},
   publisher = {Alfabeta},
   address = {Bandung},
   year = {2013},
+  note = {Pastikan field edition maksimal 20 karakter agar tidak ditolak diam-diam oleh Mendeley.},
   file = {D:/research-project/references/2013 - Sugiyono - Metode Penelitian Kuantitatif Kualitatif dan R&D.pdf},
 }
 ```
